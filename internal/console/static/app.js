@@ -1,20 +1,9 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const svgPaths = {
-  plus: "M12 5v14M5 12h14",
-  upload: "M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6",
-  download: "M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5",
-  arrow: "m9 5 7 7-7 7",
-  key: "M14 12a5 5 0 1 0-3-3l-9 9v4h5v-3h3v-3l4-4ZM17 6h.1",
-  links: "M8 12h8m-6-5H7a5 5 0 0 0 0 10h3m4-10h3a5 5 0 0 1 0 10h-3",
-  vault: "M3 4h18v16H3zM7 7v10m6-5a2 2 0 1 1 4 0 2 2 0 1 1-4 0M15 10V8m0 6v2",
-  graph:
-    "M5 10a3 3 0 1 1 0 .1M19 6a3 3 0 1 1 0 .1M19 18a3 3 0 1 1 0 .1M8 11l8-4M8 13l8 4",
-};
 function icon(name) {
   return (
-    '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
-    svgPaths[name] +
+    '<svg aria-hidden="true" width="19" height="19" fill="currentColor"><use href="/icons.svg#' +
+    name +
     '"/></svg>'
   );
 }
@@ -191,6 +180,9 @@ function load(data, example = false) {
       b.members.length - a.members.length,
   );
   selected = groups[0];
+  $("exposure").replaceChildren();
+  $("groups").replaceChildren();
+  $("diagram").replaceChildren();
   $("query").value = "";
   $("filter").value = "";
   notice("");
@@ -201,7 +193,7 @@ function load(data, example = false) {
     "<span>" +
     esc(
       sample
-        ? "AWS + Azure"
+        ? "AWS Secrets Manager / Azure Key Vault"
         : doc.meta.finished
           ? new Date(doc.meta.finished).toLocaleString()
           : "Imported report",
@@ -266,11 +258,11 @@ function load(data, example = false) {
 function switchTab(next) {
   tab = next;
   document.querySelectorAll("[data-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tab);
+    b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false");
     $(b.dataset.tab).hidden = b.dataset.tab !== tab;
   });
   $("title").textContent = {
-    overview: "Secret reuse",
+    overview: "Secret reuse overview",
     coverage: "Scan coverage",
     plan: "Remediation plan",
   }[tab];
@@ -295,6 +287,87 @@ function table(head, rows) {
     "</tbody></table></div>"
   );
 }
+const pageSize = 7;
+$("configure").onclick = () => $("new").click();
+$("remediate").onclick = () => switchTab("plan");
+for (const id of ["matrix", "radius"]) {
+  $(id).onclick = () => {
+    const matrix = id === "matrix";
+    $("analysis").classList.toggle("wide", matrix);
+    $("matrix").setAttribute("aria-pressed", String(matrix));
+    $("radius").setAttribute("aria-pressed", String(!matrix));
+    $("groupTitle").textContent = matrix ? "Account exposure" : "Reuse groups";
+    $("exposure").hidden = !matrix;
+    $("groups").hidden = matrix;
+    document.querySelector(".map").hidden = matrix;
+    renderGroups();
+  };
+}
+
+// Only render columns affected by this page of groups. Include full IDs for disambiguation.
+function renderMatrix(visible) {
+  const columns = new Map();
+  const counts = visible.map((f) => {
+    const row = new Map();
+    for (const m of f.members) {
+      columns.set(m.account_id, cloud(m));
+      row.set(m.account_id, (row.get(m.account_id) || 0) + 1);
+    }
+    return row;
+  });
+  const ids = [...columns.keys()].sort(
+    (a, b) =>
+      columns.get(a).localeCompare(columns.get(b)) || a.localeCompare(b),
+  );
+  const head = ids
+    .map(
+      (id) =>
+        '<th scope="col" title="' +
+        esc(id) +
+        '">' +
+        columns.get(id) +
+        "<small>" +
+        esc(idShort(id)) +
+        "</small></th>",
+    )
+    .join("");
+  const rows = visible
+    .map((f, i) => {
+      const cells = ids
+        .map((id) => {
+          const n = counts[i].get(id) || 0;
+          return (
+            '<td><span class="heat level' +
+            Math.min(n, 3) +
+            '">' +
+            (n ? num(n) : "–") +
+            "</span></td>"
+          );
+        })
+        .join("");
+      return (
+        '<tr><th scope="row"><button class="pick" aria-pressed="' +
+        (selected === f) +
+        '">' +
+        esc(f.label) +
+        "</button></th><td>" +
+        category(f) +
+        "</td>" +
+        cells +
+        "<td>" +
+        num(f.members.length) +
+        "</td></tr>"
+      );
+    })
+    .join("");
+  $("exposure").innerHTML = visible.length
+    ? '<div class="matrixKey">Matches per account or subscription <span class="level1">1</span><span class="level2">2</span><span class="level3">3+</span></div><div class="tablewrap"><table aria-label="Matches per account or subscription"><thead><tr><th>Group</th><th>Scope</th>' +
+      head +
+      "<th>Total</th></tr></thead><tbody>" +
+      rows +
+      "</tbody></table></div>"
+    : '<div class="empty">No matching groups</div>';
+}
 function renderGroups() {
   const q = $("query").value.trim().toLowerCase(),
     filter = $("filter").value;
@@ -310,49 +383,55 @@ function renderGroups() {
             .includes(q),
         )),
   );
-  const visible = items.slice(page * 5, page * 5 + 5);
+  const visible = items.slice(page * pageSize, (page + 1) * pageSize);
   if (!visible.includes(selected)) selected = visible[0];
   $("count").textContent = num(items.length) + " total";
-  $("groups").innerHTML =
-    visible
-      .map(
-        (f) =>
-          '<button class="group ' +
-          (f === selected ? "selected" : "") +
-          '" aria-pressed="' +
-          (f === selected) +
-          '"><span class="hid">' +
-          esc(f.label) +
-          '</span><span class="name">' +
-          esc(category(f)) +
-          '<span class="sub">' +
-          plural(accounts(f).length, "account") +
-          " · " +
-          plural(vaults(f).length, "vault") +
-          '</span></span><span class="qty">' +
-          num(f.members.length) +
-          "</span>" +
-          icon("arrow") +
-          "</button>",
-      )
-      .join("") || '<div class="empty">No matching groups</div>';
-  document.querySelectorAll(".group").forEach(
+  if (!$("exposure").hidden) renderMatrix(visible);
+  else
+    $("groups").innerHTML =
+      visible
+        .map(
+          (f) =>
+            '<button class="group" aria-pressed="' +
+            (f === selected) +
+            '"><span class="hid">' +
+            esc(f.label) +
+            '</span><span class="name">' +
+            esc(category(f)) +
+            '<span class="sub">' +
+            plural(accounts(f).length, "account") +
+            " · " +
+            plural(vaults(f).length, "vault") +
+            '</span></span><span class="qty">' +
+            num(f.members.length) +
+            "</span>" +
+            icon("arrow") +
+            "</button>",
+        )
+        .join("") || '<div class="empty">No matching groups</div>';
+  const buttons = document.querySelectorAll(
+    $("exposure").hidden ? ".group" : ".pick",
+  );
+  buttons.forEach(
     (b, i) =>
       (b.onclick = () => {
         selected = visible[i];
-        renderGroups();
-        document.querySelectorAll(".group")[i].focus({ preventScroll: true });
+        buttons.forEach((button) =>
+          button.setAttribute("aria-pressed", String(button === b)),
+        );
+        renderMap();
       }),
   );
+  $("paging").hidden = items.length <= pageSize;
   $("paging").innerHTML =
     '<button id="prev" ' +
     (page ? "" : "disabled") +
     ">←</button><span>Page " +
     (page + 1) +
     " of " +
-    Math.max(1, Math.ceil(items.length / 5)) +
+    Math.max(1, Math.ceil(items.length / pageSize)) +
     '</span><button id="next" ' +
-    (items.length > (page + 1) * 5 ? "" : "disabled") +
+    (items.length > (page + 1) * pageSize ? "" : "disabled") +
     ">→</button>";
   $("prev").onclick = () => {
     page--;
@@ -371,8 +450,9 @@ for (const id of ["filter", "query"])
   };
 function renderMap() {
   const f = selected;
+  $("remediate").hidden = !f;
   $("legend").innerHTML =
-    '<span><i class="dot" style="color:#d98827"></i>AWS account</span><span><i class="dot" style="color:#3885d7"></i>Azure subscription</span><span>Line width shows secret count</span>';
+    '<span><i class="dot" style="color:#0f62fe"></i>AWS account</span><span><i class="dot" style="color:#6929c4"></i>Azure subscription</span><span>Line width shows secret count</span>';
   $("locationTitle").textContent = f
     ? "Affected secrets · " + f.label
     : "Affected secrets";
@@ -402,97 +482,99 @@ function renderMap() {
     plural(ids.length, "account");
   const byID = new Map(ids.map((id) => [id, []]));
   for (const m of f.members) byID.get(m.account_id).push(m);
-  const compact = window.innerWidth < 570;
-  const h = Math.max(290, ids.length * 72 + 20),
-    y = h / 2;
-  if (compact) {
-    $("legend").lastElementChild.remove();
-    $("diagram").innerHTML =
-      '<div class="mobileMap"><strong>' +
-      esc(f.label) +
-      " · " +
-      plural(f.members.length, "secret") +
-      "</strong>" +
-      ids
-        .map((id) => {
-          const ms = byID.get(id);
-          return (
-            '<div class="branch"><b>' +
-            cloud(ms[0]) +
-            " · " +
-            esc(idShort(id)) +
-            "</b><br>" +
-            plural(ms.length, "secret") +
-            " in " +
-            plural(uniq(ms.map((m) => m.vault_id)).length, "vault") +
-            "</div>"
-          );
-        })
-        .join("") +
-      "</div>";
-  } else {
-    let paths = "",
-      nodes = "";
-    ids.forEach((id, i) => {
-      const ms = byID.get(id),
-        aws = cloud(ms[0]) === "AWS",
-        c = aws ? "#ce7916" : "#3080cf",
-        cy = ((i + 0.5) * (h - 20)) / ids.length + 10;
-      paths +=
-        '<path d="M190 ' +
-        y +
-        " C 288 " +
-        y +
-        ",280 " +
-        cy +
-        ",391 " +
-        cy +
-        '" fill="none" stroke="' +
-        c +
-        '" stroke-opacity=".58" stroke-width="' +
-        Math.min(16, 2 + ms.length * 2.3) +
-        '" stroke-linecap="round"/>';
-      nodes +=
-        '<g transform="translate(390 ' +
-        (cy - 28) +
-        ')"><title>' +
-        esc(id) +
-        '</title><rect width="271" height="56" rx="9" fill="white" stroke="#d4dfe3"/><circle cy="28" r="5" fill="' +
-        c +
-        '"/><rect x="13" y="11" width="45" height="34" rx="6" fill="' +
-        (aws ? "#fff3de" : "#e7f2ff") +
-        '"/><text x="35.5" y="32" text-anchor="middle" font-size="12" font-weight="650" fill="' +
-        (aws ? "#91500b" : "#1c63ab") +
-        '">' +
-        cloud(ms[0]) +
-        '</text><text x="69" y="23" fill="#17353d" font-weight="600">' +
-        esc(idShort(id)) +
-        '</text><text x="69" y="41" fill="#627982" font-size="12">' +
-        plural(uniq(ms.map((m) => m.vault_id)).length, "vault") +
+  if ($("exposure").hidden) {
+    const compact = window.innerWidth < 570;
+    const h = Math.max(290, ids.length * 72 + 20),
+      y = h / 2;
+    if (compact) {
+      $("legend").lastElementChild.remove();
+      $("diagram").innerHTML =
+        '<div class="mobileMap"><strong>' +
+        esc(f.label) +
         " · " +
-        plural(uniq(ms.map(region)).length, "region") +
-        '</text><text text-anchor="end" x="253" y="34" font-weight="650" font-size="18" fill="#17353d">' +
-        ms.length +
-        "</text></g>";
-    });
-    $("diagram").innerHTML =
-      '<svg role="img" aria-label="Affected accounts for ' +
-      esc(f.label) +
-      '" viewBox="0 0 690 ' +
-      h +
-      '">' +
-      paths +
-      '<g transform="translate(32 ' +
-      (y - 51) +
-      ')"><rect width="161" height="102" rx="14" fill="#103b41"/><circle cx="161" cy="51" r="6" fill="#55debd" stroke="#103b41" stroke-width="2"/><text x="19" y="26" fill="#94decd" font-size="10" font-weight="600" letter-spacing="1.4">SHARED VALUE</text><text x="19" y="58" fill="white" font-weight="600" font-size="' +
-      (f.label.length > 6 ? 15 : 26) +
-      '">' +
-      esc(f.label) +
-      '</text><text x="19" y="81" fill="#cae5e2">' +
-      plural(f.members.length, "secret") +
-      "</text></g>" +
-      nodes +
-      "</svg>";
+        plural(f.members.length, "secret") +
+        "</strong>" +
+        ids
+          .map((id) => {
+            const ms = byID.get(id);
+            return (
+              '<div class="branch"><b>' +
+              cloud(ms[0]) +
+              " · " +
+              esc(idShort(id)) +
+              "</b><br>" +
+              plural(ms.length, "secret") +
+              " in " +
+              plural(uniq(ms.map((m) => m.vault_id)).length, "vault") +
+              "</div>"
+            );
+          })
+          .join("") +
+        "</div>";
+    } else {
+      let paths = "",
+        nodes = "";
+      ids.forEach((id, i) => {
+        const ms = byID.get(id),
+          aws = cloud(ms[0]) === "AWS",
+          c = aws ? "#0f62fe" : "#6929c4",
+          cy = ((i + 0.5) * (h - 20)) / ids.length + 10;
+        paths +=
+          '<path d="M190 ' +
+          y +
+          " C 288 " +
+          y +
+          ",280 " +
+          cy +
+          ",391 " +
+          cy +
+          '" fill="none" stroke="' +
+          c +
+          '" stroke-opacity=".58" stroke-width="' +
+          Math.min(16, 2 + ms.length * 2.3) +
+          '" stroke-linecap="round"/>';
+        nodes +=
+          '<g transform="translate(390 ' +
+          (cy - 28) +
+          ')"><title>' +
+          esc(id) +
+          '</title><rect width="271" height="56" fill="white" stroke="#d4dfe3"/><circle cy="28" r="5" fill="' +
+          c +
+          '"/><rect x="13" y="11" width="45" height="34" fill="' +
+          (aws ? "#edf5ff" : "#f6f2ff") +
+          '"/><text x="35.5" y="32" text-anchor="middle" font-size="12" font-weight="650" fill="' +
+          (aws ? "#0043ce" : "#6929c4") +
+          '">' +
+          cloud(ms[0]) +
+          '</text><text x="69" y="23" fill="#17353d" font-weight="600">' +
+          esc(idShort(id)) +
+          '</text><text x="69" y="41" fill="#627982" font-size="12">' +
+          plural(uniq(ms.map((m) => m.vault_id)).length, "vault") +
+          " · " +
+          plural(uniq(ms.map(region)).length, "region") +
+          '</text><text text-anchor="end" x="253" y="34" font-weight="650" font-size="18" fill="#17353d">' +
+          ms.length +
+          "</text></g>";
+      });
+      $("diagram").innerHTML =
+        '<svg role="img" aria-label="Affected accounts for ' +
+        esc(f.label) +
+        '" viewBox="0 0 690 ' +
+        h +
+        '">' +
+        paths +
+        '<g transform="translate(32 ' +
+        (y - 51) +
+        ')"><rect width="161" height="102" fill="#0d365f"/><circle cx="161" cy="51" r="6" fill="#78a9ff" stroke="#0d365f" stroke-width="2"/><text x="19" y="26" fill="#d0e2ff" font-size="10" font-weight="600" letter-spacing="1.4">SHARED VALUE</text><text x="19" y="58" fill="white" font-weight="600" font-size="' +
+        (f.label.length > 6 ? 15 : 26) +
+        '">' +
+        esc(f.label) +
+        '</text><text x="19" y="81" fill="#edf5ff">' +
+        plural(f.members.length, "secret") +
+        "</text></g>" +
+        nodes +
+        "</svg>";
+    }
   }
   $("locations").innerHTML = table(
     [
@@ -696,7 +778,7 @@ function download(name, text, type) {
 }
 function planDoc() {
   return (
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Secret Compare · Remediation plan</title><style>body{max-width:840px;margin:32px auto;padding:0 24px;font:15px/1.55 system-ui;color:#162e3b}h1,h3{color:#006958}small{letter-spacing:1px}.callout{background:#fff4df;padding:14px}.work{padding:15px 0;border-top:1px solid #ccd9de;break-inside:avoid}li{overflow-wrap:anywhere}.tag{background:#edf2f2;padding:4px 8px}.hot{color:#a63f21}footer{margin:20px 0;font-size:12px}@media print{body{font-size:10pt;margin:0}}</style><body><small>SECRET COMPARE &nbsp; / &nbsp; SENSITIVE ' +
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Secret Compare · Remediation plan</title><style>body{max-width:840px;margin:32px auto;padding:0 24px;font:15px/1.55 system-ui;color:#161616}h1,h3{color:#0043ce}small{letter-spacing:1px}.callout{background:#fff4df;padding:14px}.work{padding:15px 0;border-top:1px solid #ccd9de;break-inside:avoid}li{overflow-wrap:anywhere}.tag{background:#edf2f2;padding:4px 8px}.hot{color:#a63f21}footer{margin:20px 0;font-size:12px}@media print{body{font-size:10pt;margin:0}}</style><body><small>SECRET COMPARE &nbsp; / &nbsp; SENSITIVE ' +
     (sample ? " / EXAMPLE DATA" : "") +
     "</small><h1>Secret reuse remediation plan</h1><p>Run " +
     esc(doc.meta.run_id) +

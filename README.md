@@ -1,6 +1,6 @@
 # Secret Compare
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: PolyForm Internal Use OR Noncommercial](https://img.shields.io/badge/License-PolyForm%20Internal%20Use%20OR%20Noncommercial-blue)](LICENSE)
 
 Find duplicate values across AWS Secrets Manager accounts and regions,
 Azure Key Vault subscriptions, or both in the same run.
@@ -39,8 +39,11 @@ for AWS Organizations, individual accounts and Azure subscriptions.
 Use an authenticated AWS profile or run the CLI for interactive MFA and import
 its full JSON report. The console accepts no MFA commands.
 
-Select a reuse group in **Overview** to inspect accounts, subscriptions,
-vaults and secrets. Blast radius measures observed reuse. The scanner cannot
+In **Overview**, select a reuse group to see its **Blast radius** across
+accounts, subscriptions and vaults. **Account matrix** counts matches per
+group and shows the accounts and subscriptions affected on the current page.
+Select a group label to inspect its secrets. Both views share filters and
+selection. Blast radius measures observed reuse. The scanner cannot
 identify actual consuming applications. Review **Coverage** for failed reads.
 In **Remediation**, enter owners and dates, then download the self-contained
 HTML plan or print to PDF. Plans cover the entire loaded report regardless
@@ -422,7 +425,19 @@ go run ./cmd/secretcompare-demo json
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Secret Compare is source-available. Choose either license for this revision.
+
+- [PolyForm Internal Use 1.0.0](LICENSES/PolyForm-Internal-Use-1.0.0.txt)
+  permits use and modification for internal business operations, such as
+  scanning your company's own cloud accounts. It prohibits distribution.
+- [PolyForm Noncommercial 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.txt)
+  permits noncommercial use, modification and sharing subject to its terms,
+  including the notice requirements.
+
+Commercial redistribution of this revision as part of a product requires
+separate permission. See [LICENSE](LICENSE) for the scope of the earlier MIT
+grant and third-party notices. Release downloads include a separate
+`secretcompare-licenses.tar.gz` archive with these terms.
 
 ### AWS acceptance runs
 

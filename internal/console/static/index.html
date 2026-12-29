@@ -9,62 +9,52 @@
   </head>
   <body>
     <header>
-      <div class="bar">
-        <div class="brand">
-          <svg
-            viewBox="0 0 36 36"
-            width="35"
-            height="35"
+      <div class="brand">
+        <svg width="24" height="26" viewBox="0 0 30 32" aria-hidden="true">
+          <path fill="white" d="M15 1 2 6v10q0 8 13 15 13-7 13-15V6z" />
+          <path
             fill="none"
-            stroke="#55e5c5"
-            stroke-width="3"
-          >
-            <rect x="4" y="5" width="19" height="19" rx="5" />
-            <rect x="13" y="12" width="19" height="19" rx="5" stroke="#fff" />
-            <path d="M13 23h6q4 0 4-5" /></svg
-          >Secret Compare
-        </div>
-        <nav>
-          <button data-tab="overview" class="active">Overview</button
-          ><button data-tab="coverage">Coverage</button
-          ><button data-tab="plan">Remediation</button>
-        </nav>
-        <div class="actions">
-          <button
-            id="import"
-            aria-label="Import report"
-            class="ghost"
-            data-icon="upload"
-          >
-            Import report</button
-          ><input type="file" id="file" accept=".json" hidden /><button
-            id="new"
-            class="bright"
-            data-icon="plus"
-          >
-            New scan
-          </button>
-        </div>
+            stroke="#0d243e"
+            stroke-width="2.2"
+            d="M16 13a4.1 4.1 0 1 0-2 3l6 6m-3-3 3-3"
+          /></svg
+        >Secret Compare <small>Local workspace</small>
       </div>
+      <nav aria-label="Workspace">
+        <span>Analysis</span>
+        <button data-tab="overview" data-icon="dashboard">Overview</button>
+        <button data-tab="coverage" data-icon="cloud">Coverage</button>
+        <button data-tab="plan" data-icon="tasks">Remediation</button>
+        <span>Scans</span>
+        <button id="configure" data-icon="scan">Scan configuration</button>
+        <button id="import" data-icon="upload">Import report</button>
+        <input type="file" id="file" accept=".json" hidden />
+      </nav>
     </header>
     <main>
       <div id="notice" role="status" hidden></div>
       <div class="heading">
         <div>
-          <div class="eyebrow" id="source"></div>
           <h1 id="title"></h1>
+          <div id="source"></div>
         </div>
-        <button class="outline" id="export" data-icon="download">
-          Download plan
-        </button>
+        <div class="actions">
+          <button class="outline" id="export" data-icon="download">
+            Download plan</button
+          ><button id="new" class="solid" data-icon="plus">New scan</button>
+        </div>
       </div>
       <div id="incomplete" hidden></div>
       <section id="stats"></section>
       <section id="overview">
-        <div class="split">
+        <div class="views" role="group" aria-label="Overview display">
+          <button id="radius" aria-pressed="true">Blast radius</button
+          ><button id="matrix" aria-pressed="false">Account matrix</button>
+        </div>
+        <div class="split" id="analysis">
           <article class="selector">
             <div class="panelhead">
-              <h2>Reuse groups</h2>
+              <h2 id="groupTitle">Reuse groups</h2>
               <span id="count"></span>
             </div>
             <div class="tools">
@@ -72,7 +62,7 @@
                 id="query"
                 type="search"
                 aria-label="Find groups"
-                placeholder="Search secret, account or vault"
+                placeholder="Search groups"
               /><select aria-label="Filter scope" id="filter">
                 <option value="">All scopes</option>
                 <option>Cross-cloud</option>
@@ -83,12 +73,14 @@
               </select>
             </div>
             <div id="groups"></div>
+            <div id="exposure" hidden></div>
             <div id="paging"></div>
           </article>
           <article class="map">
             <div class="panelhead">
               <h2>Blast radius</h2>
-              <span id="verified"></span>
+              <span id="verified"></span
+              ><button class="link" id="remediate">View remediation →</button>
             </div>
             <div id="summary"></div>
             <div id="diagram"></div>
