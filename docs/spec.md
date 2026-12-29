@@ -206,7 +206,8 @@ trust policy conditioned on `aws:MultiFactorAuthPresent`.
 - **A fresh code is obtained for every actual assume.** The SDK's `stscreds` helper captures its
   options once, which would freeze a code at startup and send a stale one on refresh, so the tool
   calls `AssumeRole` itself.
-- A prompted code is cached for 20 seconds so a multi-account run does not ask once per account.
+- A prompted code is never cached: AWS treats a TOTP code as single-use, so a multi-account run
+  prompts once per account.
 - If a device is configured and no source is available and stdin is not a terminal, the run fails
   immediately with a message naming the fix. It never blocks on a read that cannot complete.
 - A command's stderr never contaminates the code. On failure one truncated line is shown.

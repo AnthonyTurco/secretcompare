@@ -280,3 +280,40 @@ func TestSTSConfigFallsBackToDefaultRegion(t *testing.T) {
 		t.Errorf("region = %q, want eu-west-1", got.Region)
 	}
 }
+
+// TestSessionNameIsSTSValid guards the original bug: joining prefix and run ID
+// with "/" made every AssumeRole fail with ValidationError, because STS only
+// accepts [\w+=,.@-] in a role session name.
+func TestSessionNameIsSTSValid(t *testing.T) {
+	valid := func(s string) bool {
+		if len(s) < 2 || len(s) > 64 {
+			return false
+		}
+		for _, r := range s {
+			switch {
+			case r == '=' || r == '+' || r == ',' || r == '.' || r == '@' || r == '-':
+			case r == '_' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'):
+			default:
+				return false
+			}
+		}
+		return true
+	}
+
+	cases := []struct{ prefix, runID string }{
+		{"secretcompare", "8f442625"},
+		{"team/secretcompare", "8f442625"},
+		{"", "8f442625"},
+		{"  spaced  ", "8f442625"},
+		{"prefix with spaces/and:colons", "deadbeef"},
+	}
+	for _, c := range cases {
+		if got := sanitizeSessionName(c.prefix, c.runID); !valid(got) {
+			t.Errorf("sanitizeSessionName(%q, %q) = %q, which STS would reject", c.prefix, c.runID, got)
+		}
+	}
+
+	if got := sanitizeSessionName("secretcompare", "8f442625"); got != "secretcompare-8f442625" {
+		t.Errorf("plain prefix joined with '-': got %q", got)
+	}
+}

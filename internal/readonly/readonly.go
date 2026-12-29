@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -65,7 +66,7 @@ func Check(ctx context.Context, cfg aws.Config, accountID string) Result {
 
 	client := iam.NewFromConfig(cfg)
 	out, err := client.SimulatePrincipalPolicy(ctx, &iam.SimulatePrincipalPolicyInput{
-		PolicySourceArn: aws.String(principal),
+		PolicySourceArn: aws.String(iamPrincipalARN(principal)),
 		ActionNames:     MutatingActions,
 		ResourceArns:    []string{"*"},
 	})
@@ -83,6 +84,30 @@ func Check(ctx context.Context, cfg aws.Config, accountID string) Result {
 		res.Denied = append(res.Denied, action)
 	}
 	return res
+}
+
+// iamPrincipalARN converts the caller's STS assumed-role ARN into the IAM role
+// ARN that SimulatePrincipalPolicy requires as PolicySourceArn. Passing the
+// session ARN makes IAM reject the call with InvalidInput. Session names
+// cannot contain "/", so everything before the final segment is the role's
+// path and name. Non-assumed-role ARNs (IAM users, federated users) are
+// returned unchanged and left for IAM to accept or reject.
+func iamPrincipalARN(callerARN string) string {
+	parts := strings.SplitN(callerARN, ":", 6)
+	if len(parts) != 6 || parts[2] != "sts" {
+		return callerARN
+	}
+	rest, ok := strings.CutPrefix(parts[5], "assumed-role/")
+	if !ok {
+		return callerARN
+	}
+	i := strings.LastIndex(rest, "/")
+	if i <= 0 {
+		return callerARN
+	}
+	parts[2] = "iam"
+	parts[5] = "role/" + rest[:i]
+	return strings.Join(parts, ":")
 }
 
 // brief reduces an SDK error to a category, so nothing sensitive reaches output.

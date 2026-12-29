@@ -141,12 +141,13 @@ Four sources:
 | `prompt` | Reads a code from the terminal. Fine for a handful of accounts. |
 | `auto` | Command, then env, then prompt, in that order. |
 
-**A fresh code is fetched for every actual assume.** The SDK's `stscreds` helper
-captures its options once at construction, which would freeze a TOTP code at
-startup and send a stale one on every refresh, so this tool calls `AssumeRole`
-directly instead. Prompted codes are cached for 20 seconds so a multi-account run
-does not ask once per account. A command's stderr never contaminates the code;
-if the command fails, one truncated line of its stderr is shown to explain why.
+**A fresh code is fetched for every actual assume.** The SDK's `stscreds`
+helper captures its options once at construction, which would freeze a TOTP
+code at startup and send a stale one on every refresh, so this tool calls
+`AssumeRole` directly instead. AWS also rejects a TOTP code that has already
+been used, so prompted codes are never cached: a multi-account run asks once
+per account. A command's stderr never contaminates the code; if the command
+fails, one truncated line of its stderr is shown to explain why.
 
 Per-account overrides work in both directions:
 

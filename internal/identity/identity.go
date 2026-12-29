@@ -76,7 +76,9 @@ type Manager struct {
 // when no account requires MFA.
 func New(defaultProfile, roleSessionPrefix, runID string, duration time.Duration, src mfa.Source) *Manager {
 	m := &Manager{
-		sessionName: roleSessionPrefix + "/" + runID,
+		// STS allows only [\w+=,.@-] in a role session name, so the separator
+		// must not be a slash.
+		sessionName: sanitizeSessionName(roleSessionPrefix, runID),
 		duration:    clampDuration(duration),
 		mfaSource:   src,
 		bases:       map[string]aws.Config{},
@@ -108,7 +110,7 @@ func New(defaultProfile, roleSessionPrefix, runID string, duration time.Duration
 // Useful for tests and for embedding, where the caller owns credential loading.
 func NewStatic(base aws.Config, roleSessionPrefix, runID string, duration time.Duration, src mfa.Source) *Manager {
 	m := &Manager{
-		sessionName: roleSessionPrefix + "/" + runID,
+		sessionName: sanitizeSessionName(roleSessionPrefix, runID),
 		duration:    clampDuration(duration),
 		mfaSource:   src,
 		bases:       map[string]aws.Config{"": base},
@@ -134,6 +136,34 @@ func clampDuration(d time.Duration) time.Duration {
 		return 12 * time.Hour
 	}
 	return d
+}
+
+// sanitizeSessionName joins prefix and run ID with a legal separator and strips
+// any character outside the set STS accepts ([\w+=,.@-], 2-64 chars total).
+// A prefix configured with a slash, such as "team/secretcompare", would
+// otherwise make every AssumeRole call fail with ValidationError.
+func sanitizeSessionName(prefix, runID string) string {
+	name := strings.TrimSpace(prefix)
+	if name != "" {
+		name += "-"
+	}
+	name += runID
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '=' || r == '+' || r == ',' || r == '.' || r == '@' || r == '-':
+			b.WriteRune(r)
+		case r == '_' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'):
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() > 64 {
+		return b.String()[:64]
+	}
+	if b.Len() < 2 {
+		return "secretcompare"
+	}
+	return b.String()
 }
 
 // SessionName is the STS session name used for every AssumeRole call.

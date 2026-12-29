@@ -109,9 +109,11 @@ func TestEnvSourceMissing(t *testing.T) {
 	}
 }
 
-// TestPromptSourceCachesCode checks that a multi-account run does not ask once
-// per account.
-func TestPromptSourceCachesCode(t *testing.T) {
+// TestPromptSourceAsksPerCall guards the original bug: prompted codes were
+// cached for 20 seconds, so a multi-account run reused one TOTP code for two
+// AssumeRole calls. AWS treats a code as single-use, so the second account's
+// assume failed while the first succeeded. Every call must prompt afresh.
+func TestPromptSourceAsksPerCall(t *testing.T) {
 	in := strings.NewReader("424242\n999999\n")
 	var out bytes.Buffer
 	src, err := Resolve(Config{Mode: ModePrompt}, in, &out, true)
@@ -127,11 +129,11 @@ func TestPromptSourceCachesCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first != "424242" || second != "424242" {
-		t.Errorf("codes = %q then %q, want the cached first code", first, second)
+	if first != "424242" || second != "999999" {
+		t.Errorf("codes = %q then %q, want a fresh code per call", first, second)
 	}
-	if !strings.Contains(out.String(), "MFA code") {
-		t.Errorf("prompt was not shown: %q", out.String())
+	if got := strings.Count(out.String(), "MFA code"); got != 2 {
+		t.Errorf("prompted %d times, want 2", got)
 	}
 }
 
