@@ -177,7 +177,9 @@ device: two regions of one account share a session, and two accounts with differ
 
 Operational requirements:
 
-- **Session name** is `secretcompare/<run_id>`, so `AssumeRole` events are attributable in each
+- **Session name** is `secretcompare-<run_id>` by default. STS accepts only letters, digits and
+  `_+=,.@-` in a role session name, so a configured prefix is reduced to those characters and joined
+  to the run ID with a hyphen. `AssumeRole` events are attributable in each
   account's CloudTrail.
 - **Credentials are held in memory only** and never written to `~/.aws`, a temp file or a log.
 - **Refresh before expiry.** Cached credentials are refreshed five minutes before they expire, so a
@@ -191,27 +193,47 @@ Operational requirements:
 ### 6.1.1 MFA (optional)
 
 Roles whose trust policy requires MFA are supported. The device belongs to the **base identity's**
-account. The code is passed to `sts:AssumeRole` as `SerialNumber` and `TokenCode`, which satisfies a
-trust policy conditioned on `aws:MultiFactorAuthPresent`.
+account.
+
+**One code authenticates the run; roles are then assumed from that session.** The tool calls
+`sts:GetSessionToken` once with the device serial and one code, and assumes every account's role
+using the credentials that returns. No `AssumeRole` carries an MFA code. The resulting sessions
+satisfy a trust policy conditioned on `aws:MultiFactorAuthPresent`.
+
+This is the reason a code is not sent with each `AssumeRole`. AWS treats a TOTP code as single-use,
+and a code generator returns the same code for its whole 30-second window, so a tool that sent a
+code with each assume could succeed for about one account per window.
 
 | `mfa.mode` | Use |
 |---|---|
-| `command` | A command that prints a current code on stdout. Preferred for unattended runs. |
-| `env` | The code is supplied in an environment variable. |
-| `prompt` | Read from the terminal. Suitable for a few accounts only. |
+| `command` | A command that prints a current code on stdout. Suitable for unattended runs. |
+| `env` | The code is supplied in an environment variable. It cannot change during a run, so it has to be a code not yet used. |
+| `prompt` | Read from the terminal. |
 | `auto` (default) | Command, then env, then prompt. |
 
 - `mfa.serial` sets the default device; an account's `mfa_serial` overrides it, and `none` disables
   MFA for that account.
-- **A fresh code is obtained for every actual assume.** The SDK's `stscreds` helper captures its
-  options once, which would freeze a code at startup and send a stale one on refresh, so the tool
-  calls `AssumeRole` itself.
-- A prompted code is never cached: AWS treats a TOTP code as single-use, so a multi-account run
-  prompts once per account.
+- **The base identity must be long-term.** `GetSessionToken` does not accept temporary
+  credentials, so this works when the base identity is an IAM user with access keys. A temporary
+  base identity, such as an assumed role, a CI role or an SSO session, is rejected before any code
+  is requested, with an explanation. Those identities have already completed the MFA of their own
+  login.
+- **A refused code is retried once, in the next window.** A refusal usually means the code has
+  already authenticated in its window. The tool reports that it is waiting, waits until a generator
+  will produce a different code, and asks once more. A second refusal fails the run.
+- **A failed authentication is reported once.** The session is established when the first account
+  needs it, so a refused code is reported with its cause rather than inside an assume failure for
+  whichever account used the session first, and later accounts fail with the same error without
+  asking for another code.
+- The authenticated session lasts at least an hour, so a typical run needs one code even though
+  role sessions derived from it are capped at one hour.
 - If a device is configured and no source is available and stdin is not a terminal, the run fails
   immediately with a message naming the fix. It never blocks on a read that cannot complete.
 - A command's stderr never contaminates the code. On failure one truncated line is shown.
-- SSO base identities complete MFA in the SSO login itself and need none of this.
+- `aws:MultiFactorAuthAge` counts from the one authentication at the start of the run. A trust
+  policy that limits it can refuse accounts assumed late in a long run.
+- The SDK's `stscreds` helper is not used for the assume, because it captures its options once and
+  would freeze a code at startup.
 
 ### 6.2 Account discovery (optional)
 

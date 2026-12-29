@@ -36,8 +36,8 @@ mfa:
   #
   # auto | command | env | prompt
   mode: auto
-  # A command that prints a current TOTP code on stdout. Preferred for
-  # unattended runs, since prompting per account does not scale.
+  # A command that prints a current TOTP code on stdout. One code is used
+  # per run, however many accounts, so this also works unattended.
   # command: "op item get \"AWS MFA\" --otp"
   # command: "oathtool --totp -b JBSWY3DPEHPK3PXP"
   # Alternatively, read the code from an environment variable.

@@ -147,6 +147,9 @@ func run(args []string) int {
 	}
 
 	idm := identity.New(cfg.Identity.Profile, cfg.Identity.SessionPrefix, runID, time.Duration(cfg.Identity.RoleDuration), src)
+	// The one thing worth a line during a run: a wait for a new MFA code would
+	// otherwise look like a hang.
+	idm.Notify = func(msg string) { fmt.Fprintln(os.Stderr, "secretcompare: "+msg) }
 
 	// Organisation discovery replaces the hand-maintained account list.
 	if cfg.Discovery.Mode == "organization" {

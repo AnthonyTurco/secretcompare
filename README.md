@@ -129,25 +129,32 @@ mfa:
   command: 'op item get "AWS MFA" --otp'
 ```
 
-The code is passed to `sts:AssumeRole` as `SerialNumber` + `TokenCode`, which
-satisfies a trust policy conditioned on `aws:MultiFactorAuthPresent`.
+The device is used **once per run**. The tool calls `sts:GetSessionToken` with the
+serial and one code, then assumes every account's role from the session that
+returns. The assumed sessions satisfy a trust policy conditioned on
+`aws:MultiFactorAuthPresent`.
 
 Four sources:
 
 | Mode | Use |
 |---|---|
 | `command` | Preferred for unattended runs. Prints a TOTP code on stdout. |
-| `env` | Code supplied in an environment variable, for CI secrets injection. |
-| `prompt` | Reads a code from the terminal. Fine for a handful of accounts. |
+| `env` | Code supplied in an environment variable. As it cannot change during a run, it has to be a code not yet used. |
+| `prompt` | Reads a code from the terminal. |
 | `auto` | Command, then env, then prompt, in that order. |
 
-**A fresh code is fetched for every actual assume.** The SDK's `stscreds`
-helper captures its options once at construction, which would freeze a TOTP
-code at startup and send a stale one on every refresh, so this tool calls
-`AssumeRole` directly instead. AWS also rejects a TOTP code that has already
-been used, so prompted codes are never cached: a multi-account run asks once
-per account. A command's stderr never contaminates the code; if the command
-fails, one truncated line of its stderr is shown to explain why.
+**One code per run, however many accounts.** AWS treats a TOTP code as single-use,
+and a code generator returns the same code for its whole 30-second window. A
+tool that sent a code with each `AssumeRole` could therefore succeed for about
+one account per window. Authenticating once and assuming roles from that
+session needs one code for any number of accounts. The SDK's `stscreds` helper
+cannot work this way, because it captures its options once and would freeze a
+code at startup, so the tool calls STS directly.
+
+If the first code is refused, which usually means it has already been used in
+its window, the tool says so, waits for the next 30-second window and asks once
+more. A command's stderr never contaminates the code; if the command fails, one
+truncated line of its stderr is shown to explain why.
 
 Per-account overrides work in both directions:
 
@@ -159,9 +166,19 @@ accounts:
     mfa_serial: "none"            # this role does not need MFA
 ```
 
-If a serial is configured but no source is available and stdin is not a terminal,
-the run fails immediately with a clear message rather than blocking forever. SSO
-base identities handle MFA in the SSO login itself and need none of this.
+**The base identity must be an IAM user.** `GetSessionToken` accepts long-term
+credentials only, meaning an IAM user's access keys. If the base identity is
+temporary, such as an assumed role, a CI role or an SSO session, the run fails
+immediately with an explanation. Those identities have already completed the MFA
+of their own login, so remove the MFA device from the configuration for them.
+
+If a serial is configured but no source is available and stdin is not a
+terminal, the run fails immediately with a clear message rather than blocking
+forever.
+
+**MFA age.** `aws:MultiFactorAuthAge` counts from the one authentication at the
+start of the run. A trust policy that limits it can refuse accounts assumed
+late in a long run. If yours does, scan in batches that fit inside the limit.
 
 **Chained sessions are capped at one hour.** In CI the base identity is usually
 itself an assumed role (`oidc → runner → target`). AWS rejects role-chained
