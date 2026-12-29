@@ -12,6 +12,8 @@ Use the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
 and download a remediation plan with owners and due dates. You can also import
 a full JSON report from the CLI.
 
+[Open the illustrated help guide (PDF)](docs/Secret-Compare-Guide.pdf)
+
 ![Blast radius of one value found in seven secrets across two AWS accounts and two Azure subscriptions](docs/images/secret-reuse.png)
 
 *The built-in example uses synthetic data. Group H1 spans six vaults.
@@ -45,7 +47,7 @@ go build -o secretcompare ./cmd/secretcompare
 Keep the link private and stop the server with Ctrl+C. The initial data is
 synthetic. Opening the console makes no cloud requests. Choose **New scan**
 for AWS Organizations, individual accounts and Azure subscriptions.
-Open **Help guide** in the console or [read the illustrated eight-step guide](output/pdf/Secret-Compare-Guide.pdf).
+Open **Help guide** in the console or [read the illustrated eight-step guide](docs/Secret-Compare-Guide.pdf).
 
 1. Choose AWS, Azure or both. Use **Open profile** for a saved setup.
 2. Optionally check the AWS base account or acquire an Azure management token.
