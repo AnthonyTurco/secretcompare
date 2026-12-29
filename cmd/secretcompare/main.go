@@ -1,4 +1,4 @@
-// Command secretcompare finds secret values shared across vaults and accounts.
+// Command secretcompare finds secret values shared across AWS and Azure vaults.
 //
 // It is read-only by construction: no mutating API is linked.
 package main
@@ -24,6 +24,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/anthonyturco/secretcompare/internal/config"
+	"github.com/anthonyturco/secretcompare/internal/console"
 	"github.com/anthonyturco/secretcompare/internal/discovery"
 	"github.com/anthonyturco/secretcompare/internal/engine"
 	"github.com/anthonyturco/secretcompare/internal/hasher"
@@ -31,6 +32,7 @@ import (
 	"github.com/anthonyturco/secretcompare/internal/mfa"
 	"github.com/anthonyturco/secretcompare/internal/provider"
 	awsprovider "github.com/anthonyturco/secretcompare/internal/provider/aws"
+	"github.com/anthonyturco/secretcompare/internal/provider/azure"
 	"github.com/anthonyturco/secretcompare/internal/readonly"
 	"github.com/anthonyturco/secretcompare/internal/regions"
 	"github.com/anthonyturco/secretcompare/internal/report"
@@ -46,10 +48,11 @@ func run(args []string) int {
 	fs.SetOutput(os.Stderr)
 
 	var (
+		gui         = fs.Bool("gui", false, "start the local scan console")
 		configPath  = fs.String("config", "vaults.yaml", "account nomination file")
 		format      = fs.String("format", "table", "output format: table, json, csv")
 		out         = fs.String("out", "", "write the report to this file (created 0600) instead of stdout")
-		only        = fs.String("only", "", "show only one classification: cross-account, cross-region, same-vault")
+		only        = fs.String("only", "", "show only one classification: cross-account, cross-region, cross-vault, same-vault")
 		minEntropy  = fs.Float64("min-entropy", 0, "suppress findings below this Shannon entropy (bits/byte)")
 		minLength   = fs.Int("min-length", 0, "suppress findings shorter than this many bytes")
 		normalize   = fs.Bool("normalize", false, "trim trailing newlines and canonicalise JSON before hashing")
@@ -74,6 +77,17 @@ func run(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if *gui {
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, "launch --gui on its own")
+			return 2
+		}
+		if err := console.Serve(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		return 0
+	}
 	if *showVersion {
 		fmt.Printf("secretcompare %s\n", report.Version)
 		return 0
@@ -83,13 +97,6 @@ func run(args []string) int {
 		return 2
 	}
 
-	if *showPaths && !*jsonFields {
-		fmt.Fprintln(os.Stderr, "--show-field-paths requires --json-fields")
-		return 2
-	}
-	if *showPaths {
-		fmt.Fprintln(os.Stderr, "warning: reports include sensitive JSON key names. Keep all output private.")
-	}
 	if *maxSecrets < -1 || *maxPerVault < -1 || *minLength < 0 || math.IsNaN(*minEntropy) || *minEntropy < 0 || *minEntropy > 8 || *concurrency < -1 || *perVault < -1 || *concurrency == 0 || *perVault == 0 {
 		fmt.Fprintln(os.Stderr, "secretcompare: invalid cap, concurrency, minimum length or entropy")
 		return 2
@@ -101,7 +108,7 @@ func run(args []string) int {
 		return 2
 	}
 	switch engine.Classification(*only) {
-	case "", engine.CrossAccount, engine.CrossRegion, engine.SameVault:
+	case "", engine.CrossAccount, engine.CrossRegion, engine.CrossVault, engine.SameVault:
 	default:
 		fmt.Fprintf(os.Stderr, "secretcompare: unknown --only value %q\n", *only)
 		return 2
@@ -113,6 +120,34 @@ func run(args []string) int {
 		return 2
 	}
 
+	// Explicit flags (including --verify=false) override saved console settings.
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["verify"] {
+		*verify = cfg.Run.Verify
+	}
+	if !set["all-regions"] {
+		*allRegions = cfg.Run.AllRegions
+	}
+	if !set["json-fields"] {
+		*jsonFields = cfg.Run.JSONFields
+	}
+	if !set["normalize"] {
+		*normalize = cfg.Run.Normalize
+	}
+	if !set["assert-read-only"] {
+		*assertRO = cfg.Run.AssertReadOnly
+	}
+	if !set["min-length"] {
+		*minLength = cfg.Run.MinLength
+	}
+	if *showPaths && !*jsonFields {
+		fmt.Fprintln(os.Stderr, "--show-field-paths requires --json-fields")
+		return 2
+	}
+	if *showPaths {
+		fmt.Fprintln(os.Stderr, "warning: reports include sensitive JSON key names. Keep all output private.")
+	}
 	// Flag overrides. -1 means "not set" so config keeps its value.
 	if *maxSecrets >= 0 {
 		cfg.Run.MaxSecrets = *maxSecrets
@@ -167,20 +202,23 @@ func run(args []string) int {
 	// otherwise look like a hang.
 	idm.Notify = func(msg string) { fmt.Fprintln(os.Stderr, "secretcompare: "+msg) }
 
-	// Organisation discovery replaces the hand-maintained account list.
+	// A failed AWS inventory must not erase coverage from Azure.
+	var targets []scan.Target
 	if cfg.Discovery.Mode == "organization" {
-		base, err := idm.Base(ctx)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "secretcompare: failed to load discovery credentials")
-			return 2
+		base, e := idm.Base(ctx)
+		cfg.Accounts = nil
+		if e != nil {
+			e = errors.New("failed to load organization credentials")
+		} else {
+			cfg.Accounts, e = discovery.Accounts(ctx, base, cfg.Discovery.RoleARNTemplate, cfg.Discovery.ExternalID, cfg.Discovery.IncludeAccounts, cfg.Discovery.ExcludeAccounts, cfg.Run.Regions)
 		}
-		accounts, err := discovery.Accounts(ctx, base, cfg.Discovery.RoleARNTemplate, cfg.Discovery.ExternalID,
-			cfg.Discovery.IncludeAccounts, cfg.Discovery.ExcludeAccounts, cfg.Run.Regions)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "secretcompare: %v\n", err)
-			return 2
+		if e == nil && len(cfg.Accounts) == 0 {
+			e = errors.New("no active accounts visible in the selected organization scope")
 		}
-		cfg.Accounts = accounts
+		if e != nil {
+			cfg.Accounts = nil
+			targets = append(targets, scan.Target{Vault: provider.Vault{Provider: "aws", ID: "aws:organization:discovery", AccountID: "organization", Region: "discovery"}, Err: e})
+		}
 	}
 
 	// --all-regions asks each account which regions it has enabled. An account that
@@ -204,7 +242,7 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "secretcompare: %v\n", err)
 		return 2
 	}
-	if len(vaults) == 0 {
+	if len(vaults) == 0 && len(cfg.Azure) == 0 && len(targets) == 0 {
 		fmt.Fprintln(os.Stderr, "secretcompare: no vaults to scan: no enabled accounts")
 		return 2
 	}
@@ -230,7 +268,6 @@ func run(args []string) int {
 	}
 	probes := make(map[key]probe)
 	var roResults []readonly.Result
-	var targets []scan.Target
 	for _, v := range vaults {
 		t := scan.Target{RegionFallback: fallbackAccounts[v.AccountID], Vault: provider.Vault{
 			ID:        v.VaultID,
@@ -275,6 +312,7 @@ func run(args []string) int {
 		targets = append(targets, t)
 	}
 
+	targets = append(targets, azure.Targets(ctx, cfg.Azure, cfg.Run.RequestsPerVault)...)
 	coverage := scan.Run(ctx, targets, eng, h, scan.Options{
 		VaultsInFlight:     cfg.Run.VaultsInFlight,
 		MaxSecretsPerVault: cfg.Run.MaxSecretsPerVault,

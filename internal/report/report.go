@@ -193,7 +193,7 @@ func renderTable(w io.Writer, doc Document) {
 		fmt.Fprintf(w, "FINDINGS (%d)\n", len(doc.Findings))
 		if len(m.ByClassification) > 0 {
 			var parts []string
-			for _, name := range []string{"cross-account", "cross-region", "same-vault"} {
+			for _, name := range []string{"cross-account", "cross-region", "cross-vault", "same-vault"} {
 				if n := m.ByClassification[name]; n > 0 {
 					parts = append(parts, fmt.Sprintf("%s %d", name, n))
 				}

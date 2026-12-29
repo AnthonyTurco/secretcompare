@@ -1,8 +1,9 @@
 # Secret Compare
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: PolyForm Internal Use OR Noncommercial](https://img.shields.io/badge/License-PolyForm%20Internal%20Use%20OR%20Noncommercial-blue)](LICENSE)
 
-Finds secret values that are duplicated across AWS accounts and regions.
+Find duplicate values across AWS Secrets Manager accounts and regions,
+Azure Key Vault subscriptions, or both in the same run.
 
 Secret **names** are irrelevant to the comparison; only the **value** matters. The
 tool reads every secret in every nominated account, hashes each value in memory,
@@ -21,6 +22,64 @@ FINDINGS (2)
     444455556666  aws:444455556666:eu-west-1  staging/db/password  AWSCURRENT  30     2026-11-14
     444455556666  aws:444455556666:eu-west-1  staging/legacy/db    AWSCURRENT  30     2025-03-02
 ```
+
+## Local console
+
+Build with Go 1.25 or newer and open the private loopback link printed by the CLI.
+
+```sh
+go build -o secretcompare ./cmd/secretcompare
+./secretcompare --gui
+```
+
+Keep the link private and stop the server with Ctrl+C. The initial data is
+synthetic. Opening the console makes no cloud requests. Choose **New scan**
+for AWS Organizations, individual accounts and Azure subscriptions.
+**Save config** exports reusable YAML, including comparison and region settings.
+Use an authenticated AWS profile or run the CLI for interactive MFA and import
+its full JSON report. The console accepts no MFA commands.
+
+In **Overview**, select a reuse group to see its **Blast radius** across
+accounts, subscriptions and vaults. **Account matrix** counts matches per
+group and shows the accounts and subscriptions affected on the current page.
+Select a group label to inspect its secrets. Both views share filters and
+selection. Blast radius measures observed reuse. The scanner cannot
+identify actual consuming applications. Review **Coverage** for failed reads.
+In **Remediation**, enter owners and dates, then download the self-contained
+HTML plan or print to PDF. Plans cover the entire loaded report regardless
+of search. Assignments live in the current page until replaced or reloaded.
+
+Browser downloads follow browser permissions. Keep exports private. YAML may
+contain external IDs and imported reports may contain sensitive JSON key paths.
+Raw secret values stay in the scanner. No external scripts or analytics are used.
+
+## Azure Key Vault
+
+Use this configuration alone or add the top-level Azure list to an AWS scan.
+
+```yaml
+azure:
+  - subscription_id: "01234567-1234-1234-1234-012345678901"
+    vaults: [payments-prod, analytics-prod]
+  - subscription_id: "01234567-1234-1234-1234-012345678902"
+run:
+  verify: true
+  json_fields: true
+```
+
+The scanner uses [DefaultAzureCredential](https://learn.microsoft.com/azure/developer/go/management-libraries)
+with local Azure CLI sign-in or a configured workload identity. Provide Azure
+Resource Manager inventory access (`Microsoft.KeyVault/vaults/read`) at the
+subscription level and secret list/get access at each selected vault. For RBAC,
+see [Key Vault Secrets User](https://learn.microsoft.com/azure/key-vault/general/rbac-guide).
+Network rules and private endpoint DNS must permit access.
+
+Omit vault names for every visible vault in that subscription. Only Azure public
+cloud is supported. Missing named vaults, empty inventories and inaccessible
+secrets mark coverage incomplete. Azure reads the latest secret version. AWS
+version stages and IAM simulation apply only to AWS. A subscription counts as
+an account. Reuse across vaults in the same Azure region and subscription is
+`cross-vault`. Cross-cloud matches appear as `cross-account` in CLI reports.
 
 ## How it stays safe
 
@@ -239,6 +298,7 @@ The JSON report is the one to consume programmatically:
 |---|---|
 | `cross-account` | Members span two or more accounts. Highest severity: one credential across a security boundary. |
 | `cross-region` | Members span regions within one account. |
+| `cross-vault` | Different vaults in a single region and subscription. |
 | `same-vault` | All members in one vault under different names: aliases, or drift. |
 
 A bucket takes the widest classification of its members. `--only` filters the
@@ -248,6 +308,7 @@ output; it never changes what is scanned.
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `--gui` | off | Start the local graphical console |
 | `--config` | `vaults.yaml` | Account nomination file |
 | `--format` | `table` | `table`, `json` or `csv` |
 | `--out` | stdout | Write the report to a file, mode `0600` |
@@ -266,7 +327,7 @@ output; it never changes what is scanned.
 | `--all-regions` | off | Scan every region each account has enabled |
 | `--concurrency` | `8` | Vaults scanned in parallel |
 | `--requests-per-vault` | `8` | Concurrent requests inside one vault |
-| `--version-stage` | `AWSCURRENT` | Which version to read |
+| `--version-stage` | `AWSCURRENT` | AWS version to read |
 | `--profile` | default chain | Base identity profile |
 | `--mfa-serial` | config | MFA device ARN; overrides `mfa.serial` |
 | `--debug` | off | Per-vault skip detail on stderr |
@@ -362,9 +423,27 @@ go run ./cmd/secretcompare-demo
 go run ./cmd/secretcompare-demo json
 ```
 
+## Contributing and security
+
+Read the [contribution guide](CONTRIBUTING.md) and [draft contributor agreement](CLA.md)
+before submitting changes. Follow the [security policy](SECURITY.md) to report
+a vulnerability privately.
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Secret Compare is source-available. Choose either license for this revision.
+
+- [PolyForm Internal Use 1.0.0](LICENSES/PolyForm-Internal-Use-1.0.0.txt)
+  permits use and modification for internal business operations, such as
+  scanning your company's own cloud accounts. It prohibits distribution.
+- [PolyForm Noncommercial 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.txt)
+  permits noncommercial use, modification and sharing subject to its terms,
+  including the notice requirements.
+
+Commercial redistribution of this revision as part of a product requires
+separate permission. See [LICENSE](LICENSE) for the scope of the earlier MIT
+grant and third-party notices. Release downloads include a separate
+`secretcompare-licenses.tar.gz` archive with these terms.
 
 ### AWS acceptance runs
 

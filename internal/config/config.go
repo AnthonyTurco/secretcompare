@@ -15,12 +15,23 @@ import (
 )
 
 // Config is the whole vaults.yaml document.
+type AzureSubscription struct {
+	ID     string   `yaml:"subscription_id"`
+	Vaults []string `yaml:"vaults,omitempty"`
+}
+
+var subscriptionRE = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+var vaultNameRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,22}[a-z0-9]$")
+
+func ValidVaultName(s string) bool { return vaultNameRE.MatchString(s) && !strings.Contains(s, "--") }
+
 type Config struct {
-	Run       RunConfig       `yaml:"run"`
-	Identity  IdentityConfig  `yaml:"identity"`
-	MFA       MFAConfig       `yaml:"mfa"`
-	Discovery DiscoveryConfig `yaml:"discovery"`
-	Accounts  []Account       `yaml:"accounts"`
+	Azure     []AzureSubscription `yaml:"azure,omitempty"`
+	Run       RunConfig           `yaml:"run"`
+	Identity  IdentityConfig      `yaml:"identity"`
+	MFA       MFAConfig           `yaml:"mfa"`
+	Discovery DiscoveryConfig     `yaml:"discovery"`
+	Accounts  []Account           `yaml:"accounts"`
 }
 
 // MFAConfig describes how one-time codes are obtained for sts:AssumeRole.
@@ -39,6 +50,12 @@ type MFAConfig struct {
 
 // RunConfig holds defaults that apply to every account.
 type RunConfig struct {
+	AllRegions     bool `yaml:"all_regions,omitempty"`
+	Normalize      bool `yaml:"normalize,omitempty"`
+	Verify         bool `yaml:"verify,omitempty"`
+	JSONFields     bool `yaml:"json_fields,omitempty"`
+	AssertReadOnly bool `yaml:"assert_read_only,omitempty"`
+	MinLength      int  `yaml:"min_length,omitempty"`
 	// Regions scanned when an account does not override them.
 	Regions []string `yaml:"regions"`
 	// MaxSecrets is a global hard cap on secrets read in one run. 0 means no cap.
@@ -123,18 +140,28 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 
 // Load reads and validates a config file, applying defaults.
 func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path)
+	var raw []byte
+	var err error
+	if path == "-" {
+		raw, err = io.ReadAll(os.Stdin)
+	} else {
+		raw, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	return Parse(raw)
+}
+
+func Parse(raw []byte) (*Config, error) {
 	var c Config
 	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse configuration: %w", err)
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("expected a single YAML document in %s", path)
+		return nil, fmt.Errorf("expected a single YAML document")
 	}
 	if err := c.applyDefaults(); err != nil {
 		return nil, err
@@ -143,7 +170,25 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() error {
-	if c.Run.MaxSecrets < 0 || c.Run.MaxSecretsPerVault < 0 || c.Run.VaultsInFlight < 0 || c.Run.RequestsPerVault < 0 {
+	seenSubs := map[string]bool{}
+	for i := range c.Azure {
+		sub := &c.Azure[i]
+		sub.ID = strings.ToLower(sub.ID)
+		if !subscriptionRE.MatchString(sub.ID) || seenSubs[sub.ID] {
+			return fmt.Errorf("azure[%d]: expected a unique subscription UUID", i)
+		}
+		seenSubs[sub.ID] = true
+		names := map[string]bool{}
+		for j, v := range sub.Vaults {
+			name := strings.ToLower(v)
+			if !ValidVaultName(name) || names[name] {
+				return fmt.Errorf("azure[%d]: invalid or duplicate Key Vault name", i)
+			}
+			names[name] = true
+			sub.Vaults[j] = name
+		}
+	}
+	if c.Run.MinLength < 0 || c.Run.MaxSecrets < 0 || c.Run.MaxSecretsPerVault < 0 || c.Run.VaultsInFlight < 0 || c.Run.RequestsPerVault < 0 {
 		return fmt.Errorf("scan limits and concurrency cannot be negative")
 	}
 	for _, ids := range [][]string{c.Discovery.IncludeAccounts, c.Discovery.ExcludeAccounts} {
