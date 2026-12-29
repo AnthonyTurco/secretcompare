@@ -163,7 +163,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.2.1
+image=ghcr.io/anthonyturco/secretcompare:0.2.2
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
