@@ -1,5 +1,7 @@
 # Secret Compare
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Finds secret values that are duplicated across AWS accounts and regions.
 
 Secret **names** are irrelevant to the comparison; only the **value** matters. The
@@ -283,3 +285,7 @@ To see output without any AWS account:
 go run ./cmd/secretcompare-demo
 go run ./cmd/secretcompare-demo json
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

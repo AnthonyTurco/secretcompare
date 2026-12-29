@@ -27,20 +27,23 @@ func main() {
 	prodWest := vault("111122223333", "us-west-2")
 	staging := vault("444455556666", "eu-west-1")
 
+	// Values are obviously fabricated on purpose. Nothing here should resemble a
+	// real credential: a plausible-looking key in a public repository trips secret
+	// scanners and teaches the wrong lesson about demo data.
 	targets := []scan.Target{
 		{Vault: prod, Prov: &fake.Provider{Vault: prod, Secrets: []fake.Secret{
-			{Name: "prod/rds/master", Value: []byte("hunter2-correct-horse-9f2c1a7e")},
+			{Name: "prod/rds/master", Value: []byte("DEMO-database-password-value-0001")},
 			{Name: "prod/api/stripe", Value: []byte("DEMO-payment-api-key-value-00002")},
 			{Name: "prod/feature/enabled", Value: []byte("true")},
-			{Name: "prod/jwt/signing", Value: []byte("c2VjcmV0LXNpZ25pbmcta2V5LXByb2Q=")},
+			{Name: "prod/jwt/signing", Value: []byte("DEMO-jwt-signing-key-value-0003")},
 		}}},
 		{Vault: prodWest, Prov: &fake.Provider{Vault: prodWest, Secrets: []fake.Secret{
-			{Name: "replica/jwt/signing", Value: []byte("c2VjcmV0LXNpZ25pbmcta2V5LXByb2Q=")},
+			{Name: "replica/jwt/signing", Value: []byte("DEMO-jwt-signing-key-value-0003")},
 		}}},
 		{Vault: staging, Prov: &fake.Provider{Vault: staging, Secrets: []fake.Secret{
-			{Name: "staging/db/password", Value: []byte("hunter2-correct-horse-9f2c1a7e")},
+			{Name: "staging/db/password", Value: []byte("DEMO-database-password-value-0001")},
 			{Name: "staging/feature/enabled", Value: []byte("true")},
-			{Name: "staging/legacy/db", Value: []byte("hunter2-correct-horse-9f2c1a7e")},
+			{Name: "staging/legacy/db", Value: []byte("DEMO-database-password-value-0001")},
 		}}},
 		{Vault: vault("999988887777", "ap-southeast-2"), Err: fmt.Errorf("AccessDenied: role not assumable")},
 	}
