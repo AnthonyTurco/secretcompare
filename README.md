@@ -35,9 +35,11 @@ attacked with a dictionary or rainbow table.
 **No secret value can reach the output.** No renderer has access to a value; the
 report types contain only names, digests, lengths and timestamps.
 
-**Read-only twice over.** No mutating AWS API is linked into the binary, so no
-code path can call one. Separately, `--assert-read-only` asks IAM, per account,
-whether any mutating action is permitted to the role actually being used.
+**Read-only checks.** The scanner uses list and read calls for secrets. Optional
+--assert-read-only simulates the listed mutations against resource *. PASS only
+describes those simulated conditions. Resource-specific grants can differ.
+Grant iam:SimulatePrincipalPolicy on the relevant IAM principal for this check.
+Without it the verdict is UNVERIFIED. A verdict is advisory.
 
 ## Vault model
 
@@ -48,7 +50,7 @@ are in different vaults, and matching values there are still a finding.
 
 ## Install
 
-Prebuilt static binaries are in `dist/`:
+Download binaries from [GitHub Releases](https://github.com/AnthonyTurco/secretcompare/releases). For releases with SHA256SUMS, verify downloaded binaries against the corresponding entries.
 
 | File | Platform |
 |---|---|
@@ -82,7 +84,12 @@ and requiring an external ID:
 ```
 
 Permissions (see `policy/secrets-read-only.json`): list and read only, `ec2:DescribeRegions` for
-`--all-regions`, plus an explicit `Deny` on every mutating action as a second line of defence.
+`--all-regions`, plus explicit denies on mutation and resource-policy changes.
+Replace the trust principal and external ID. For MFA-protected roles add a Bool
+condition requiring aws:MultiFactorAuthPresent. Replace $REGION in the KMS
+condition with the target region, using a list of regional service names for
+multiple regions. Restrict decryption to the required key ARNs where possible.
+Check that the key policies allow the role.
 
 ### 2. Nominate the accounts
 
@@ -129,25 +136,31 @@ mfa:
   command: 'op item get "AWS MFA" --otp'
 ```
 
-The code is passed to `sts:AssumeRole` as `SerialNumber` + `TokenCode`, which
-satisfies a trust policy conditioned on `aws:MultiFactorAuthPresent`.
+The device is used **once per run**. The tool calls `sts:GetSessionToken` with the
+serial and one code, then assumes every account's role from the session that
+returns. The assumed sessions satisfy a trust policy conditioned on
+`aws:MultiFactorAuthPresent`.
 
 Four sources:
 
 | Mode | Use |
 |---|---|
 | `command` | Preferred for unattended runs. Prints a TOTP code on stdout. |
-| `env` | Code supplied in an environment variable, for CI secrets injection. |
-| `prompt` | Reads a code from the terminal. Fine for a handful of accounts. |
+| `env` | Code supplied in an environment variable. As it cannot change during a run, it has to be a code not yet used. |
+| `prompt` | Reads a code from the terminal. |
 | `auto` | Command, then env, then prompt, in that order. |
 
-**A fresh code is fetched for every actual assume.** The SDK's `stscreds`
-helper captures its options once at construction, which would freeze a TOTP
-code at startup and send a stale one on every refresh, so this tool calls
-`AssumeRole` directly instead. AWS also rejects a TOTP code that has already
-been used, so prompted codes are never cached: a multi-account run asks once
-per account. A command's stderr never contaminates the code; if the command
-fails, one truncated line of its stderr is shown to explain why.
+**One code per run, however many accounts.** AWS treats a TOTP code as single-use,
+and a code generator returns the same code for its whole 30-second window. A
+tool that sent a code with each `AssumeRole` could therefore succeed for about
+one account per window. Authenticating once and assuming roles from that
+session needs one code for any number of accounts. The SDK's `stscreds` helper
+cannot work this way, because it captures its options once and would freeze a
+code at startup, so the tool calls STS directly.
+
+If the first code is refused, which usually means it has already been used in
+its window, the tool says so, waits for the next 30-second window and asks once
+more. Helper stderr is discarded even on failure.
 
 Per-account overrides work in both directions:
 
@@ -159,9 +172,19 @@ accounts:
     mfa_serial: "none"            # this role does not need MFA
 ```
 
-If a serial is configured but no source is available and stdin is not a terminal,
-the run fails immediately with a clear message rather than blocking forever. SSO
-base identities handle MFA in the SSO login itself and need none of this.
+**The base identity must be an IAM user.** `GetSessionToken` accepts long-term
+credentials only, meaning an IAM user's access keys. If the base identity is
+temporary, such as an assumed role, a CI role or an SSO session, the run fails
+immediately with an explanation. Those identities have already completed the MFA
+of their own login, so remove the MFA device from the configuration for them.
+
+If a serial is configured but no source is available and stdin is not a
+terminal, the run fails immediately with a clear message rather than blocking
+forever.
+
+**MFA age.** `aws:MultiFactorAuthAge` counts from the one authentication at the
+start of the run. A trust policy that limits it can refuse accounts assumed
+late in a long run. If yours does, scan in batches that fit inside the limit.
 
 **Chained sessions are capped at one hour.** In CI the base identity is usually
 itself an assumed role (`oidc → runner → target`). AWS rejects role-chained
@@ -232,6 +255,7 @@ output; it never changes what is scanned.
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
 | `--min-length` | `0` | Suppress findings shorter than this |
 | `--normalize` | off | Trim trailing newlines, canonicalise JSON |
+| `--show-field-paths` | off | Include sensitive JSON key paths with `--json-fields` |
 | `--json-fields` | off | Compare JSON objects field-by-field instead of whole-document |
 | `--stable-ids` | off | Unkeyed digests, trackable across runs (leaks to dictionary attack) |
 | `--verify` | off | Re-read matches and byte-compare, proving them |
@@ -255,9 +279,13 @@ so the report says `COVERAGE INCOMPLETE` and `--fail-on-incomplete` exits `2`.
 An empty-valued secret is never compared: it has no value, and every empty value
 hashes alike.
 
-`--max-secrets` is enforced **before** each fetch. Hitting it stops further API
-calls and marks the affected vaults `truncated` with the reason, so a capped run
-can never look like a complete one.
+Caps limit first-pass secret references. Listing, retries, fallback calls and
+verification can make additional requests. JSON coverage distinguishes eligible,
+attempted and capped counts, verification reads, and first-pass provider metrics.
+A region fallback makes coverage incomplete. If no values can be read despite
+failed reads, the run exits 2. A successful empty scan remains valid.
+CSV files include a separate .coverage.json companion. Streamed CSV prints
+coverage totals to stderr. Output files are replaced with private files.
 
 With `--verify`, a matched bucket is re-read and byte-compared. It may split into
 pieces that are re-classified from the members each piece actually has, and any
@@ -268,14 +296,21 @@ dropped. If nothing could be re-read, the finding is kept and marked unverified.
 
 Two secrets match only when their compared values are byte-identical. With
 `--json-fields`, a JSON object secret is decomposed into its string leaves
-(`parent.key`, `parent[index]`) and each leaf is compared individually, so a
+(`/parent/key`, `/parent/0`) and each leaf is compared individually, so a
 credential shared between two differently-shaped documents is still a finding.
 The match is on the value, not the key: the same string under different field
 names matches. Numbers, booleans and nulls are skipped — they are
 configuration, not credentials. Non-JSON secrets and JSON payloads whose top
 level is not an object are compared whole, and when a document decomposes, the
 whole document is not also compared, so identical documents report once per
-shared field, not once more for the document itself.
+distinct shared value. Repeated values in one secret alone never count.
+Normalization applies equally to fields and whole values. A nonempty object
+without string leaves falls back to whole-value comparison, as does an empty object.
+
+Use `--show-field-paths` with `--json-fields` only when JSON key names are safe
+to disclose. This exposes the first matching JSON Pointer per secret and value
+in table, CSV and JSON. Keys may contain sensitive data, including credentials.
+Paths are hidden by default. Protect stdout and saved reports.
 
 - **Exhaustive by default.** Every secret in every nominated region is read. On a
   large organisation that is a lot of API calls and a lot of CloudTrail volume.
@@ -321,3 +356,20 @@ go run ./cmd/secretcompare-demo json
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### AWS acceptance runs
+
+Use only approved non-production fixtures. Build the CLI first. The helper
+uses a temporary private metadata report and prints aggregate JSON on stdout.
+Keep stderr private. Set the expected finding count from the fixture manifest.
+
+```sh
+python3 scripts/validate-aws.py fixtures.local.yaml --expected-findings 1
+python3 scripts/validate-aws.py scale.local.yaml --scale --expected-findings 1500
+```
+
+The first command requires multiple accounts, verified matches and successful
+policy simulations. Check the expected pair and opt-in region inventory separately.
+The scale command checks 50 accounts with three regions each, 500 reads per vault,
+and a wall time below 900 seconds. It uses configured scope and caps. Use an
+uncapped fixture configuration with AWSCURRENT and inspect the batch counters.

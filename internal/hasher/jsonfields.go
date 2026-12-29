@@ -5,18 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
-// Field is one string leaf of a JSON object, addressed by a flattened path.
-//
-// Objects nest as parent.key and arrays as parent[index]. Only string leaves
-// are kept: numbers, booleans and nulls are configuration rather than
-// credentials, and would flood the report with boilerplate matches that no
-// entropy filter can suppress ("port": 5432 matches everywhere).
-//
-// A key containing a dot produces a path that is indistinguishable from a
-// nested one; that is acceptable because paths are labels for humans, never
-// part of the match key.
+// Field identifies a string leaf by its RFC 6901 JSON Pointer.
 type Field struct {
 	Path  string
 	Value []byte
@@ -26,10 +18,11 @@ type Field struct {
 //
 // It returns false when the payload is not JSON or its top level is not an
 // object, so callers fall back to whole-value hashing. An object with no
-// string leaves returns a nil slice and true: the caller decides whether that
-// counts as decomposed. Trailing whitespace after the object is tolerated,
-// because Decode reads the first value and stops.
+// string leaves returns a nil slice and true. Require exactly one document.
 func JSONFields(v []byte) ([]Field, bool) {
+	if !json.Valid(v) {
+		return nil, false
+	}
 	dec := json.NewDecoder(bytes.NewReader(v))
 	dec.UseNumber()
 	var root interface{}
@@ -58,15 +51,12 @@ func walk(v interface{}, path string, out *[]Field) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			child := k
-			if path != "" {
-				child = path + "." + k
-			}
+			child := path + "/" + strings.ReplaceAll(strings.ReplaceAll(k, "~", "~0"), "/", "~1")
 			walk(t[k], child, out)
 		}
 	case []interface{}:
 		for i, child := range t {
-			walk(child, fmt.Sprintf("%s[%d]", path, i), out)
+			walk(child, fmt.Sprintf("%s/%d", path, i), out)
 		}
 	}
 }

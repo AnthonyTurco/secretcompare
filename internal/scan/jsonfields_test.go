@@ -46,7 +46,7 @@ func TestJSONFieldsFindsSharedField(t *testing.T) {
 		t.Errorf("classification = %s, want cross-account", f.Classification)
 	}
 	for _, m := range f.Members {
-		if m.Field != "password" {
+		if m.Field != "/password" {
 			t.Errorf("member %s: field = %q, want password", m.SecretName, m.Field)
 		}
 	}
@@ -67,7 +67,7 @@ func TestJSONFieldsMatchesAcrossDifferentKeyNames(t *testing.T) {
 	for _, m := range findings[0].Members {
 		paths[m.Field] = true
 	}
-	if !paths["db_password"] || !paths["password"] {
+	if !paths["/db_password"] || !paths["/password"] {
 		t.Errorf("fields = %v, want db_password and password", paths)
 	}
 }
@@ -129,7 +129,7 @@ func TestVerifyJSONFieldMembers(t *testing.T) {
 		t.Fatalf("verified = %+v, want one verified finding", verified)
 	}
 	for _, m := range verified[0].Members {
-		if m.Field != "password" {
+		if m.Field != "/password" {
 			t.Errorf("field lost during verification: %+v", m)
 		}
 	}
@@ -140,13 +140,13 @@ func TestVerifyJSONFieldVanishedOnReRead(t *testing.T) {
 	// the finding survives, unverified, instead of vanishing.
 	targets := jsonFieldsTargets(doc(sharedToken, ""), nil)
 	b := targets[1].Prov.(*fake.Provider)
-		b.Hook = func(call int, name string) ([]byte, bool) {
-			if call == 1 {
-				return doc(sharedToken, ""), true
-			}
-			// The password field is gone on the second read.
-			return []byte(`{"username":"admin"}`), true
+	b.Hook = func(call int, name string) ([]byte, bool) {
+		if call == 1 {
+			return doc(sharedToken, ""), true
 		}
+		// The password field is gone on the second read.
+		return []byte(`{"username":"admin"}`), true
+	}
 	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2, JSONFields: true})
 	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, false, true)
 	if len(verified) != 1 {
@@ -195,10 +195,52 @@ func TestJSONFieldInAllFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonOut := sb.String()
-	if !strings.Contains(jsonOut, `"field": "password"`) {
+	if !strings.Contains(jsonOut, `"field": "/password"`) {
 		t.Error("JSON output is missing the field attribute")
 	}
 	if strings.Contains(jsonOut, sharedToken) {
 		t.Error("JSON output leaked a secret value")
+	}
+}
+
+func TestJSONFieldsRequireDistinctSecrets(t *testing.T) {
+	for _, v := range []string{`{"a":"token","b":"token"}`, `{"a":["token","token"]}`, `{"a":"token\n","b":"token"}`} {
+		targets := jsonFieldsTargets([]byte(v), []byte("token"))
+		opt := scan.Options{JSONFields: true, Normalize: true}
+		f, _, _ := build(t, targets[:1], opt)
+		if len(f) != 0 {
+			t.Fatal("self match")
+		}
+		f, _, h := build(t, targets, opt)
+		if len(f) != 1 || len(f[0].Members) != 2 {
+			t.Fatal("wrong member count")
+		}
+		verified := scan.Verify(context.Background(), f, verifyTargets(targets), h, true, true)
+		if len(verified) != 1 || !verified[0].Verified {
+			t.Fatal("verification mismatch")
+		}
+	}
+}
+
+func TestJSONFieldsNormalizeBothPasses(t *testing.T) {
+	for _, normalize := range []bool{false, true} {
+		targets := jsonFieldsTargets([]byte(`{"field":"example\n"}`), []byte("example\n"))
+		f, _, h := build(t, targets, scan.Options{JSONFields: true, Normalize: normalize})
+		v := scan.Verify(context.Background(), f, verifyTargets(targets), h, normalize, true)
+		if len(v) != 1 || !v[0].Verified {
+			t.Fatalf("normalize=%v lost match", normalize)
+		}
+	}
+}
+
+func TestFieldControlCharacters(t *testing.T) {
+	f := []engine.Bucket{{Members: []engine.Location{{Field: "/\x1b[31m\n", SecretName: "=formula"}}}}
+	var buf strings.Builder
+	if err := report.WriteTable(&buf, report.Document{Findings: f}); err != nil || strings.Contains(buf.String(), "\x1b") {
+		t.Fatal("unsafe table")
+	}
+	buf.Reset()
+	if err := report.WriteCSV(&buf, report.Document{Findings: f}); err != nil || !strings.Contains(buf.String(), "'=formula") {
+		t.Fatal("unsafe CSV")
 	}
 }

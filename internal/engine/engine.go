@@ -42,9 +42,9 @@ func (c Classification) Severity() int {
 
 // Location is one place a value was found. It never contains the value.
 type Location struct {
-	VaultID      string    `json:"vault_id"`
-	AccountID    string    `json:"account_id"`
-	SecretName   string    `json:"secret_name"`
+	VaultID    string `json:"vault_id"`
+	AccountID  string `json:"account_id"`
+	SecretName string `json:"secret_name"`
 	// Field is the flattened JSON path of the compared leaf, set only when
 	// the secret was decomposed with --json-fields. Empty means the whole
 	// value was hashed.
@@ -233,6 +233,9 @@ func (e *Engine) Findings(only Classification) []Bucket {
 	}
 	return out
 }
+
+// UsesStableID identifies labels that must be recomputed after rotation.
+func (b Bucket) UsesStableID() bool { return b.stableID != "" && b.Label == b.stableID }
 
 func classify(members []entry) Classification {
 	locs := make([]Location, len(members))

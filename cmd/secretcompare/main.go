@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -50,12 +51,13 @@ func run(args []string) int {
 		minEntropy  = fs.Float64("min-entropy", 0, "suppress findings below this Shannon entropy (bits/byte)")
 		minLength   = fs.Int("min-length", 0, "suppress findings shorter than this many bytes")
 		normalize   = fs.Bool("normalize", false, "trim trailing newlines and canonicalise JSON before hashing")
+		showPaths   = fs.Bool("show-field-paths", false, "include sensitive JSON key paths in reports with --json-fields")
 		jsonFields  = fs.Bool("json-fields", false, "compare JSON objects field-by-field instead of whole-document")
 		stableIDs   = fs.Bool("stable-ids", false, "use unkeyed digests so buckets are trackable across runs")
 		verify      = fs.Bool("verify", false, "re-read matched secrets and byte-compare before reporting")
 		assertRO    = fs.Bool("assert-read-only", false, "ask IAM, per account, whether any write action is allowed")
 		failIncompl = fs.Bool("fail-on-incomplete", false, "exit 2 when any vault was skipped, errored or truncated")
-		maxSecrets  = fs.Int("max-secrets", -1, "global hard cap on secrets read; -1 uses the config value")
+		maxSecrets  = fs.Int("max-secrets", -1, "global first-pass cap on secrets read; -1 uses the config value")
 		maxPerVault = fs.Int("max-secrets-per-vault", -1, "per-vault cap on secrets read; -1 uses the config value")
 		allRegions  = fs.Bool("all-regions", false, "scan every region each account has enabled (ec2:DescribeRegions; built-in list if unavailable)")
 		concurrency = fs.Int("concurrency", -1, "vaults scanned in parallel; -1 uses the config value")
@@ -79,6 +81,13 @@ func run(args []string) int {
 		return 2
 	}
 
+	if *showPaths && !*jsonFields {
+		fmt.Fprintln(os.Stderr, "--show-field-paths requires --json-fields")
+		return 2
+	}
+	if *showPaths {
+		fmt.Fprintln(os.Stderr, "warning: reports include sensitive JSON key names. Keep all output private.")
+	}
 	switch *format {
 	case "table", "json", "csv":
 	default:
@@ -148,12 +157,15 @@ func run(args []string) int {
 	}
 
 	idm := identity.New(cfg.Identity.Profile, cfg.Identity.SessionPrefix, runID, time.Duration(cfg.Identity.RoleDuration), src)
+	// The one thing worth a line during a run: a wait for a new MFA code would
+	// otherwise look like a hang.
+	idm.Notify = func(msg string) { fmt.Fprintln(os.Stderr, "secretcompare: "+msg) }
 
 	// Organisation discovery replaces the hand-maintained account list.
 	if cfg.Discovery.Mode == "organization" {
 		base, err := idm.Base(ctx)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "secretcompare: %v\n", err)
+			fmt.Fprintln(os.Stderr, "secretcompare: failed to load discovery credentials")
 			return 2
 		}
 		accounts, err := discovery.Accounts(ctx, base, cfg.Discovery.RoleARNTemplate, cfg.Discovery.ExternalID,
@@ -167,12 +179,17 @@ func run(args []string) int {
 
 	// --all-regions asks each account which regions it has enabled. An account that
 	// cannot be asked falls back to the built-in list, and says so.
+	fallbackAccounts := map[string]bool{}
 	if *allRegions {
 		for i := range cfg.Accounts {
 			if !cfg.Accounts[i].IsEnabled() {
 				continue
 			}
-			cfg.Accounts[i].Regions = accountRegions(ctx, idm, cfg, cfg.Accounts[i])
+			names, fallback := accountRegions(ctx, idm, cfg, cfg.Accounts[i])
+			cfg.Accounts[i].Regions = names
+			if fallback {
+				fallbackAccounts[cfg.Accounts[i].AccountID] = true
+			}
 		}
 	}
 
@@ -200,33 +217,12 @@ func run(args []string) int {
 	})
 
 	// Resolve identity per account once, not once per vault.
-	probes := make(map[string]error)
+	type key struct{ account, profile, role, external, device string }
+	probes := make(map[key]error)
 	var roResults []readonly.Result
-	if *assertRO {
-		seen := map[string]struct{}{}
-		for _, v := range vaults {
-			if _, done := seen[v.AccountID]; done {
-				continue
-			}
-			seen[v.AccountID] = struct{}{}
-			acfg, err := idm.For(ctx, identity.Request{
-				Profile:    v.Profile,
-				RoleARN:    v.RoleARN,
-				ExternalID: v.ExternalID,
-				Region:     v.Region,
-				MFASerial:  v.MFASerial,
-			})
-			if err != nil {
-				roResults = append(roResults, readonly.Result{AccountID: v.AccountID, Note: err.Error()})
-				continue
-			}
-			roResults = append(roResults, readonly.Check(ctx, acfg, v.AccountID))
-		}
-	}
-
 	var targets []scan.Target
 	for _, v := range vaults {
-		t := scan.Target{Vault: provider.Vault{
+		t := scan.Target{RegionFallback: fallbackAccounts[v.AccountID], Vault: provider.Vault{
 			ID:        v.VaultID,
 			Provider:  "aws",
 			AccountID: v.AccountID,
@@ -241,12 +237,17 @@ func run(args []string) int {
 			MFASerial:  v.MFASerial,
 		})
 		if err != nil {
-			t.Err = err
+			t.Err = safeIdentity(err)
 			targets = append(targets, t)
 			continue
 		}
 
-		if probeErr, checked := probes[v.AccountID]; checked {
+		profileName := v.Profile
+		if profileName == "" {
+			profileName = cfg.Identity.Profile
+		}
+		k := key{v.AccountID, profileName, v.RoleARN, v.ExternalID, v.MFASerial}
+		if probeErr, checked := probes[k]; checked {
 			if probeErr != nil {
 				t.Err = probeErr
 				targets = append(targets, t)
@@ -254,7 +255,16 @@ func run(args []string) int {
 			}
 		} else {
 			perr := identity.Probe(ctx, acfg, v.AccountID, v.RoleARN)
-			probes[v.AccountID] = perr
+			if perr != nil {
+				perr = safeIdentity(perr)
+			}
+			probes[k] = perr
+			if *assertRO && perr != nil {
+				roResults = append(roResults, readonly.Result{AccountID: v.AccountID, Note: perr.Error()})
+			}
+			if *assertRO && perr == nil {
+				roResults = append(roResults, readonly.Check(ctx, acfg, v.AccountID, v.RoleARN))
+			}
 			if perr != nil {
 				t.Err = perr
 				targets = append(targets, t)
@@ -275,74 +285,121 @@ func run(args []string) int {
 		StableIDs:          *stableIDs,
 	})
 
-	findings := eng.Findings(engine.Classification(*only))
+	findings := eng.Findings("")
 	_, suppressed, bucketsTotal := eng.Counts()
 
 	if *verify && len(findings) > 0 {
 		byID := make(map[string]scan.Target, len(targets))
-		for _, t := range targets {
+		index := map[string]int{}
+		for i, t := range targets {
 			byID[t.Vault.ID] = t
+			index[t.Vault.ID] = i
+		}
+		for _, f := range findings {
+			for _, m := range f.Members {
+				coverage[index[m.VaultID]].VerificationReads++
+			}
 		}
 		findings = scan.Verify(ctx, findings, byID, h, *normalize, *jsonFields)
-		// Recompute classification counts after verification split buckets.
 	}
-
+	if *only != "" {
+		filtered := findings[:0]
+		for _, f := range findings {
+			if string(f.Classification) == *only {
+				filtered = append(filtered, f)
+			}
+		}
+		findings = filtered
+	}
+	if !*showPaths {
+		hidePaths(findings)
+	}
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
 	if *debug {
 		for _, c := range coverage {
-			if c.Skipped > 0 || c.Status != "ok" {
+			if c.Skipped > 0 || c.Status != "ok" || c.RegionFallback || c.Truncated {
 				fmt.Fprintf(os.Stderr, "debug: %s status=%s scanned=%d skipped=%d reasons=%v note=%q\n",
 					c.VaultID, c.Status, c.Scanned, c.Skipped, c.SkipReasons, c.Note)
 			}
 		}
 	}
 
-	// Open the destination before any exit path. When a run goes badly wrong,
-	// the coverage report is the evidence of what happened, and it must still
-	// exist: skipping it on failure would discard exactly what is needed.
-	var w io.Writer = os.Stdout
-	if *out != "" {
-		f, err := os.OpenFile(*out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "secretcompare: %v\n", err)
-			return 2
-		}
-		defer f.Close()
-		w = f
-		defer func() {
-			fmt.Fprintln(os.Stderr, "note: the report lists secret names, account IDs and which values are shared. Treat it as sensitive.")
-		}()
-	}
-
-	if err := report.Write(w, doc, *format); err != nil {
-		fmt.Fprintf(os.Stderr, "secretcompare: write report: %v\n", err)
+	if err := output(*out, *format, doc); err != nil {
+		fmt.Fprintln(os.Stderr, "secretcompare: write report:", err)
 		return 2
 	}
+	return exitCode(doc, ctx.Err(), *failIncompl)
+}
 
+func hidePaths(findings []engine.Bucket) {
+	for _, f := range findings {
+		for i := range f.Members {
+			f.Members[i].Field = ""
+		}
+	}
+}
+
+func output(path, format string, doc report.Document) error {
+	if format == "csv" {
+		if path != "" {
+			companion := doc
+			companion.Findings = nil
+			if err := writePrivate(path+".coverage.json", func(w io.Writer) error { return report.WriteJSON(w, companion) }); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "coverage: vaults=%d scanned=%d skipped=%d incomplete=%t\n", doc.Meta.Vaults, doc.Meta.SecretsScanned, doc.Meta.SecretsSkipped, doc.Meta.Incomplete)
+		}
+	}
+	if path == "" {
+		return report.Write(os.Stdout, doc, format)
+	}
+	fmt.Fprintln(os.Stderr, "note: reports contain sensitive secret names, account IDs and shared-value relationships.")
+	return writePrivate(path, func(w io.Writer) error { return report.Write(w, doc, format) })
+}
+
+func writePrivate(path string, render func(io.Writer) error) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".secretcompare-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = render(f)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func exitCode(doc report.Document, interrupted error, strict bool) int {
 	// A run where every vault failed must not look like a clean run. Exit 2 so
 	// CI cannot mistake total failure for "no duplicates found".
 	scanned := 0
-	for _, c := range coverage {
+	for _, c := range doc.Coverage {
 		if c.Status == "ok" {
 			scanned++
 		}
 	}
-	if scanned == 0 {
-		fmt.Fprintln(os.Stderr, "secretcompare: no vault could be scanned; every vault was skipped. Check credentials, trust policies and the external ID.")
+	if scanned == 0 || (doc.Meta.SecretsScanned == 0 && doc.Meta.SecretsSkipped > 0) {
+		fmt.Fprintln(os.Stderr, "secretcompare: no vault could be scanned; no values were readable. Check credentials, trust policies and the external ID.")
 		return 2
 	}
 
-	if ctx.Err() != nil {
+	if interrupted != nil {
 		fmt.Fprintln(os.Stderr, "secretcompare: interrupted; report covers partial coverage only")
 		return 2
 	}
-	if *failIncompl && doc.Meta.Incomplete {
+	if strict && doc.Meta.Incomplete {
 		fmt.Fprintln(os.Stderr, "secretcompare: coverage incomplete and --fail-on-incomplete is set")
 		return 2
 	}
-	if len(findings) > 0 {
+	if len(doc.Findings) > 0 {
 		return 1
 	}
 	return 0
@@ -353,15 +410,15 @@ func run(args []string) int {
 // DescribeRegions needs no special insight into secrets, but it does need a
 // permission the role may lack, so failure is a warning and a fallback rather
 // than a skipped account: the secrets themselves may still be perfectly readable.
-func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Config, a config.Account) []string {
+func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Config, a config.Account) ([]string, bool) {
 	// Any enabled region endpoint answers for the whole partition.
 	region := identity.DefaultSTSRegion
 	if len(cfg.Run.Regions) > 0 {
 		region = cfg.Run.Regions[0]
 	}
-	fallback := func(cause error) []string {
-		fmt.Fprintf(os.Stderr, "secretcompare: account %s: cannot list regions (%v); using the built-in region list\n", a.AccountID, cause)
-		return config.AllRegions()
+	fallback := func(cause error) ([]string, bool) {
+		fmt.Fprintf(os.Stderr, "secretcompare: account %s: cannot list regions (%v); using the built-in region list\n", a.AccountID, awsprovider.ReasonFor(cause))
+		return config.AllRegions(), true
 	}
 
 	acfg, err := idm.For(ctx, identity.Request{
@@ -378,7 +435,7 @@ func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Conf
 	if err != nil {
 		return fallback(err)
 	}
-	return names
+	return names, false
 }
 
 // isTerminal reports whether stdin can actually be prompted.
@@ -396,4 +453,14 @@ func newRunID() (string, error) {
 		return "", errors.New("generate run id: " + err.Error())
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func safeIdentity(err error) error {
+	if errors.Is(err, identity.ErrTemporaryBase) {
+		return identity.ErrTemporaryBase
+	}
+	if errors.Is(err, identity.ErrWrongAccount) {
+		return identity.ErrWrongAccount
+	}
+	return fmt.Errorf("identity check failed (%s)", awsprovider.ReasonFor(err))
 }

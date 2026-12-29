@@ -22,7 +22,7 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.1.2"
+const Version = "0.1.4"
 
 // Meta is the run summary.
 type Meta struct {
@@ -78,7 +78,7 @@ func Build(runID string, started, finished time.Time, findings []engine.Bucket, 
 		meta.SecretsSkipped += c.Skipped
 		// A secret that could not be read is a comparison that never happened,
 		// so partial skips make coverage incomplete just as a skipped vault does.
-		if c.Status != "ok" || c.Truncated || c.Skipped > 0 {
+		if c.RegionFallback || c.Status != "ok" || c.Truncated || c.Skipped > 0 {
 			meta.Incomplete = true
 		}
 	}
@@ -109,42 +109,75 @@ func WriteJSON(w io.Writer, doc Document) error {
 	return enc.Encode(doc)
 }
 
+func csvCell(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + s
+	}
+	return s
+}
+
 // WriteCSV emits one row per member, so it pivots cleanly in a spreadsheet.
 func WriteCSV(w io.Writer, doc Document) error {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
-	if err := cw.Write([]string{
-		"classification", "bucket", "verified", "account_id", "vault_id",
-		"secret_name", "field", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
-		"unverified_members",
-	}); err != nil {
+
+	hasFields := false
+	for _, f := range doc.Findings {
+		for _, m := range f.Members {
+			if m.Field != "" {
+				hasFields = true
+				break
+			}
+		}
+	}
+	header := []string{"classification", "bucket", "verified", "account_id", "vault_id", "secret_name"}
+	if hasFields {
+		header = append(header, "field")
+	}
+	header = append(header, "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed", "unverified_members")
+	if err := cw.Write(header); err != nil {
 		return err
 	}
 	for _, f := range doc.Findings {
 		for _, m := range f.Members {
-			if err := cw.Write([]string{
-				string(f.Classification),
-				f.Label,
-				strconv.FormatBool(f.Verified),
-				m.AccountID,
-				m.VaultID,
-				m.SecretName,
-				m.Field,
-				m.VersionStage,
-				strconv.Itoa(m.Length),
-				fmt.Sprintf("%.2f", m.Entropy),
-				date(m.LastChanged),
-				strconv.Itoa(f.Unverified),
-			}); err != nil {
+			row := []string{string(f.Classification), f.Label, strconv.FormatBool(f.Verified), m.AccountID, m.VaultID, csvCell(m.SecretName)}
+			if hasFields {
+				row = append(row, csvCell(m.Field))
+			}
+			row = append(row, csvCell(m.VersionStage), strconv.Itoa(m.Length), strconv.FormatFloat(m.Entropy, 'f', 2, 64), date(m.LastChanged), strconv.Itoa(f.Unverified))
+			if err := cw.Write(row); err != nil {
 				return err
 			}
 		}
 	}
+	cw.Flush()
 	return cw.Error()
 }
 
 // WriteTable is the human view: findings first, coverage second.
 func WriteTable(w io.Writer, doc Document) error {
+	checked := &checkedWriter{Writer: w}
+	renderTable(checked, doc)
+	return checked.err
+}
+
+type checkedWriter struct {
+	io.Writer
+	err error
+}
+
+func (w *checkedWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.Writer.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+func renderTable(w io.Writer, doc Document) {
 	m := doc.Meta
 	fmt.Fprintf(w, "Secret Compare %s   run %s\n", m.Version, m.RunID)
 	fmt.Fprintf(w, "Started %s   Duration %s\n",
@@ -178,30 +211,30 @@ func WriteTable(w io.Writer, doc Document) error {
 			fmt.Fprintf(w, "  %-14s %-6s %d members%s\n",
 				f.Classification, f.Label, len(f.Members), state)
 
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		// The FIELD column only appears when the run decomposed JSON secrets;
-		// a whole-value run must not grow an empty column.
-		hasFields := false
-		for _, mem := range f.Members {
-			if mem.Field != "" {
-				hasFields = true
-				break
-			}
-		}
-		if hasFields {
-			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tFIELD\tBYTES\tLAST CHANGED")
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			// The FIELD column only appears when the run decomposed JSON secrets;
+			// a whole-value run must not grow an empty column.
+			hasFields := false
 			for _, mem := range f.Members {
-				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%d\t%s\n",
-					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Field, mem.Length, date(mem.LastChanged))
+				if mem.Field != "" {
+					hasFields = true
+					break
+				}
 			}
-		} else {
-			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
-			for _, mem := range f.Members {
-				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
-					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
+			if hasFields {
+				fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tFIELD\tBYTES\tLAST CHANGED")
+				for _, mem := range f.Members {
+					fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%d\t%s\n",
+						mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, strconv.Quote(mem.Field), mem.Length, date(mem.LastChanged))
+				}
+			} else {
+				fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
+				for _, mem := range f.Members {
+					fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
+						mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
+				}
 			}
-		}
-		tw.Flush()
+			tw.Flush()
 			fmt.Fprintln(w)
 		}
 	}
@@ -211,6 +244,9 @@ func WriteTable(w io.Writer, doc Document) error {
 	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
 	for _, c := range doc.Coverage {
 		notes := c.Reason
+		if c.RegionFallback {
+			notes = "region list fallback " + notes
+		}
 		if c.Note != "" {
 			notes = strings.TrimSpace(c.Note + "; " + notes)
 		}
@@ -240,13 +276,12 @@ func WriteTable(w io.Writer, doc Document) error {
 				detail = r.Note
 			} else if len(r.Allowed) == 0 {
 				verdict = "PASS"
-				detail = "all mutating actions denied"
+				detail = "simulated actions denied for resource *"
 			}
 			fmt.Fprintf(rtw, "  %s\t%s\t%s\n", r.AccountID, verdict, detail)
 		}
 		rtw.Flush()
 	}
-	return nil
 }
 
 func formatReasons(reasons map[string]int) string {

@@ -9,10 +9,10 @@ func TestJSONFieldsFlattensObjects(t *testing.T) {
 		t.Fatal("expected object to parse")
 	}
 	want := map[string]string{
-		"password":    "hunter2-example",
-		"nested.token": "abc",
-		"hosts[0]":    "h1",
-		"hosts[1]":    "h2",
+		"/password":     "hunter2-example",
+		"/nested/token": "abc",
+		"/hosts/0":      "h1",
+		"/hosts/1":      "h2",
 	}
 	if len(fields) != len(want) {
 		t.Fatalf("fields = %+v, want %d string leaves", fields, len(want))
@@ -49,7 +49,7 @@ func TestJSONFieldsObjectWithoutStringLeaves(t *testing.T) {
 
 func TestJSONFieldsToleratesTrailingNewline(t *testing.T) {
 	fields, ok := JSONFields([]byte("{\"a\":\"b\"}\n"))
-	if !ok || len(fields) != 1 || fields[0].Path != "a" || string(fields[0].Value) != "b" {
+	if !ok || len(fields) != 1 || fields[0].Path != "/a" || string(fields[0].Value) != "b" {
 		t.Errorf("fields = %+v, ok = %v", fields, ok)
 	}
 }
@@ -72,15 +72,15 @@ func TestJSONFieldsIsDeterministic(t *testing.T) {
 
 func TestFieldValue(t *testing.T) {
 	v := []byte(`{"db":{"password":"x"},"hosts":["h"]}`)
-	got, ok := FieldValue(v, "db.password")
+	got, ok := FieldValue(v, "/db/password")
 	if !ok || string(got) != "x" {
 		t.Errorf("FieldValue(db.password) = %q, %v", got, ok)
 	}
-	got, ok = FieldValue(v, "hosts[0]")
+	got, ok = FieldValue(v, "/hosts/0")
 	if !ok || string(got) != "h" {
 		t.Errorf("FieldValue(hosts[0]) = %q, %v", got, ok)
 	}
-	if _, ok := FieldValue(v, "db.missing"); ok {
+	if _, ok := FieldValue(v, "/db/missing"); ok {
 		t.Error("missing path must not resolve")
 	}
 	if _, ok := FieldValue(v, "port"); ok {
@@ -88,5 +88,22 @@ func TestFieldValue(t *testing.T) {
 	}
 	if _, ok := FieldValue([]byte("not json"), "a"); ok {
 		t.Error("non-JSON payload must not resolve")
+	}
+}
+
+func TestPointerRoundTrip(t *testing.T) {
+	data := []byte(`{"a.b":"literal","a":{"b":"nested"},"array[0]":"literalIndex","array":["indexed"],"":"empty","~/":"escaped"}`)
+	fields, ok := JSONFields(data)
+	if !ok || len(fields) != 6 {
+		t.Fatal("missing fields")
+	}
+	for _, f := range fields {
+		v, found := FieldValue(data, f.Path)
+		if !found || string(v) != string(f.Value) || f.Path == "" {
+			t.Fatal("ambiguous pointer", f.Path)
+		}
+	}
+	if _, ok := JSONFields(append(data, 'x')); ok {
+		t.Fatal("accepted trailing input")
 	}
 }
