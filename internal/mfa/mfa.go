@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -143,41 +142,23 @@ func (s *commandSource) Code(ctx context.Context) (string, error) {
 
 // promptSource asks the operator for a code.
 //
-// The code is cached briefly so a multi-account run does not ask once per
-// account: TOTP codes stay valid for their window and AWS accepts reuse within
-// it. The cache is shorter than a TOTP period to avoid handing out a code that
-// is about to expire.
+// Every actual AssumeRole consumes a code, and AWS rejects a TOTP code that
+// has already been used, so each call must prompt afresh. A brief cache was
+// tried here once, on the false assumption that AWS accepts code reuse within
+// the TOTP window; it made the second account's assume fail while the first
+// succeeded.
 type promptSource struct {
 	in  *bufio.Reader
 	out io.Writer
-
-	mu     sync.Mutex
-	cached string
-	until  time.Time
 }
 
-const promptCacheTTL = 20 * time.Second
-
 func (s *promptSource) Code(context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.cached != "" && time.Now().Before(s.until) {
-		return s.cached, nil
-	}
-
 	fmt.Fprint(s.out, "MFA code: ")
 	line, err := s.in.ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("read MFA code: %w", err)
 	}
-	code, err := Normalize(line)
-	if err != nil {
-		return "", err
-	}
-	s.cached = code
-	s.until = time.Now().Add(promptCacheTTL)
-	return code, nil
+	return Normalize(line)
 }
 
 // Normalize strips separators and validates that the result is a 6 digit code.
