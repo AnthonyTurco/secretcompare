@@ -472,8 +472,8 @@ Secret Compare is source-available. Choose either license for this revision.
   including the notice requirements.
 
 Commercial redistribution of this revision as part of a product requires
-separate permission. See [LICENSE](LICENSE) for the scope of the earlier MIT
-grant and third-party notices. Release downloads include a separate
+separate permission. See [LICENSE](LICENSE) for the license options and
+third-party notices. Release downloads include a separate
 `secretcompare-licenses.tar.gz` archive with these terms.
 
 ### AWS acceptance runs
