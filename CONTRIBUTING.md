@@ -22,7 +22,7 @@ merging outside contributions. Discuss any separate commercial rights explicitly
 
 ## Develop and test
 
-Use Go 1.25 or newer. Start a focused branch from current `main`. Keep the
+Use Go 1.26 or newer. Start a focused branch from current `main`. Keep the
 scanner read-only and preserve the distinction between incomplete coverage
 and a successful scan with no matches. Add regression tests for bug fixes.
 Use synthetic secrets and mocked cloud endpoints. Never commit real reports,

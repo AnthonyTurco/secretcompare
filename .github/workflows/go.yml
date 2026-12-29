@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go: ['1.25.x', stable]
+        go: ['1.26.x', stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,20 +23,42 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./...
+      - name: Test container builds on pull requests
+        if: github.event_name == 'pull_request' && matrix.go == 'stable'
+        run: |
+          version=$(go run ./cmd/secretcompare --version | cut -d' ' -f2)
+          scripts/build-release.sh "v$version"
+          scripts/build-containers.sh "v$version" secretcompare-test
+          python3 scripts/test-container.py "secretcompare-test:$version-amd64" "$version" amd64
   release:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: stable
       - run: scripts/build-release.sh "$GITHUB_REF_NAME"
+      - name: Build both images, scan and generate SBOMs
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          scripts/build-containers.sh "$GITHUB_REF_NAME" "$image"
+          python3 scripts/test-container.py "$image:${GITHUB_REF_NAME#v}-amd64" "${GITHUB_REF_NAME#v}" amd64
+      - name: Publish multi-platform image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          scripts/publish-containers.sh "$GITHUB_REF_NAME" "$IMAGE"
       - name: Publish verified artifacts
         run: |
           notes="docs/releases/$GITHUB_REF_NAME.md"
@@ -44,6 +66,7 @@ jobs:
           if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${args[@]}" \
             dist/secretcompare-{linux-amd64,linux-arm64,darwin-arm64} \
+            dist/secretcompare-linux-{amd64,arm64}.cdx.json \
             dist/Secret-Compare-Guide.pdf dist/secretcompare-licenses.tar.gz dist/SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}

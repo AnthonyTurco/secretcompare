@@ -211,7 +211,14 @@ func readProgress(r io.Reader, notify updates) {
 }
 
 func Serve() error {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	// Docker forwards published ports to the container network interface.
+	// Keep the browser-facing Host and Origin bound to the loopback URL.
+	container := os.Getenv("SECRETCOMPARE_CONTAINER") == "1"
+	listen := "127.0.0.1:0"
+	if container {
+		listen = "0.0.0.0:8787"
+	}
+	l, err := net.Listen("tcp4", listen)
 	if err != nil {
 		return err
 	}
@@ -221,6 +228,9 @@ func Serve() error {
 		return err
 	}
 	host, key := l.Addr().String(), hex.EncodeToString(token)
+	if container {
+		host = "127.0.0.1:8787"
+	}
 	fmt.Printf("Open this private link on this machine. Press Ctrl+C to stop.\nhttp://%s/#%s\n", host, key)
 	srv := http.Server{Handler: handler(host, key, execute), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	return srv.Serve(l)

@@ -1,0 +1,47 @@
+"""Exercise the CLI and session-protected GUI without calling cloud services."""
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+image, version, arch = sys.argv[1:]
+host = "http://127.0.0.1:8787"
+docker = ["docker", "run", "--platform", "linux/" + arch, "--read-only",
+          "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+actual = subprocess.check_output(docker + ["--rm", "--network=none", image, "--version"], text=True)
+if actual.strip() != "secretcompare " + version:
+    raise SystemExit("CLI version mismatch")
+
+container = subprocess.check_output(
+    docker + ["-d", "-p", "127.0.0.1:8787:8787", image, "--gui"], text=True
+).strip()
+try:
+    for _ in range(60):
+        logs = subprocess.check_output(["docker", "logs", container], text=True)
+        token = re.search(re.escape(host) + r"/#([0-9a-f]{64})", logs)
+        if token:
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("GUI did not start")
+    with urllib.request.urlopen(host + "/guide/", timeout=10) as response:
+        if b"Scan guide" not in response.read():
+            raise SystemExit("Missing guide")
+    body = json.dumps({"config":{"accounts":[{"account_id":"111122223333"}]},"allRegions":True}).encode()
+    request = urllib.request.Request(host + "/api/config", body, {"Origin":host,"Content-Type":"application/json"})
+    try:
+        urllib.request.urlopen(request, timeout=10)
+        raise SystemExit("Unauthenticated config accepted")
+    except urllib.error.HTTPError as error:
+        if error.code != 403:
+            raise
+    request.add_header("X-Session", token.group(1))
+    with urllib.request.urlopen(request, timeout=10) as response:
+        if b"all_regions: true" not in response.read():
+            raise SystemExit("Configuration export failed")
+    print("CLI, guide, session checks and configuration export passed for", arch)
+finally:
+    subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
