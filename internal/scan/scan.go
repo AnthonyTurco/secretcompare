@@ -30,9 +30,8 @@ type Target struct {
 type Options struct {
 	VaultsInFlight     int
 	MaxSecretsPerVault int
-	// MaxSecrets is a global ceiling on values fetched across every vault in the
-	// run. It is enforced before each fetch, so it bounds API calls, memory and
-	// the number of plaintext values ever resident. 0 or negative is unlimited.
+	// MaxSecrets limits first-pass references across all vaults. Retries,
+	// fallback and verification may make additional calls. Zero is unlimited.
 	MaxSecrets int
 	// Normalize trims trailing newlines and canonicalises JSON before hashing.
 	Normalize bool
@@ -187,7 +186,7 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 		chunk := refs[i:end]
 
 		// The global budget is drawn in this loop, not inside the worker, so the
-		// cap is deterministic and stops further API calls the moment it is hit.
+		// total reservations are bounded even with multiple vaults in flight.
 		granted := budget.take(len(chunk))
 		if granted < len(chunk) {
 			mu.Lock()
