@@ -228,6 +228,9 @@ func (e *Engine) Findings(only Classification) []Bucket {
 	return out
 }
 
+// UsesStableID identifies labels that must be recomputed after rotation.
+func (b Bucket) UsesStableID() bool { return b.stableID != "" && b.Label == b.stableID }
+
 func classify(members []entry) Classification {
 	locs := make([]Location, len(members))
 	for i := range members {

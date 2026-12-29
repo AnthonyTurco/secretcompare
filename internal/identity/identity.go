@@ -59,6 +59,7 @@ type Request struct {
 // Credentials live in memory only, scoped to the account, and are never written
 // to ~/.aws or a temp file.
 type Manager struct {
+	defaultProfile string
 	// baseFor resolves a named profile into a config, loading it on first use.
 	baseFor func(ctx context.Context, profile string) (aws.Config, error)
 
@@ -105,6 +106,7 @@ func New(defaultProfile, roleSessionPrefix, runID string, duration time.Duration
 		mfaSessions: map[string]aws.CredentialsProvider{},
 		mfaErrors:   map[string]error{},
 	}
+	m.defaultProfile = defaultProfile
 	m.baseFor = func(ctx context.Context, profile string) (aws.Config, error) {
 		if profile == "" {
 			profile = defaultProfile
@@ -226,6 +228,9 @@ func (m *Manager) Base(ctx context.Context) (aws.Config, error) {
 // When RoleARN is empty the base identity is used directly, which is the case
 // when the tool already runs inside the account it is scanning.
 func (m *Manager) For(ctx context.Context, req Request) (aws.Config, error) {
+	if req.Profile == "" {
+		req.Profile = m.defaultProfile
+	}
 	base, err := m.baseFor(ctx, req.Profile)
 	if err != nil {
 		return aws.Config{}, err
@@ -357,12 +362,8 @@ func (m *Manager) requireLongTerm(ctx context.Context, base aws.Config) error {
 	if err != nil {
 		return fmt.Errorf("cannot check the base identity before using MFA device: %w", err)
 	}
-	if creds.CanExpire {
-		return errors.New(
-			"an MFA device is configured, but the base identity is temporary; " +
-				"authenticating with an MFA device requires long-term credentials (an IAM user's access keys), " +
-				"and a temporary identity has already completed the MFA of its own login; " +
-				"remove the MFA device from the configuration, or run as the IAM user that owns the device")
+	if creds.CanExpire || creds.SessionToken != "" {
+		return ErrTemporaryBase
 	}
 	return nil
 }
@@ -558,15 +559,17 @@ func (e *AssumeError) Error() string {
 // Unwrap exposes the underlying SDK error.
 func (e *AssumeError) Unwrap() error { return e.Err }
 
-// Probe forces the credential provider to resolve, surfacing trust-policy, MFA
-// and external-ID problems at the start of an account's work instead of mid-scan.
+var ErrTemporaryBase = errors.New("an MFA device is configured, but the base identity is temporary and requires long-term credentials (an IAM user's access keys)")
+var ErrWrongAccount = errors.New("caller account does not match configured account")
+
+// Probe checks the resolved identity before any secret reads.
 func Probe(ctx context.Context, cfg aws.Config, accountID, roleARN string) error {
-	creds, err := cfg.Credentials.Retrieve(ctx)
+	who, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
 		return &AssumeError{AccountID: accountID, RoleARN: roleARN, Err: err}
 	}
-	if !creds.HasKeys() {
-		return &AssumeError{AccountID: accountID, RoleARN: roleARN, Err: fmt.Errorf("credentials carry no keys")}
+	if aws.ToString(who.Account) != accountID {
+		return ErrWrongAccount
 	}
 	return nil
 }

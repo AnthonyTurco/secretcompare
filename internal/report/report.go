@@ -78,7 +78,7 @@ func Build(runID string, started, finished time.Time, findings []engine.Bucket, 
 		meta.SecretsSkipped += c.Skipped
 		// A secret that could not be read is a comparison that never happened,
 		// so partial skips make coverage incomplete just as a skipped vault does.
-		if c.Status != "ok" || c.Truncated || c.Skipped > 0 {
+		if c.RegionFallback || c.Status != "ok" || c.Truncated || c.Skipped > 0 {
 			meta.Incomplete = true
 		}
 	}
@@ -112,7 +112,7 @@ func WriteJSON(w io.Writer, doc Document) error {
 // WriteCSV emits one row per member, so it pivots cleanly in a spreadsheet.
 func WriteCSV(w io.Writer, doc Document) error {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
+
 	if err := cw.Write([]string{
 		"classification", "bucket", "verified", "account_id", "vault_id",
 		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
@@ -139,11 +139,34 @@ func WriteCSV(w io.Writer, doc Document) error {
 			}
 		}
 	}
+	cw.Flush()
 	return cw.Error()
 }
 
 // WriteTable is the human view: findings first, coverage second.
 func WriteTable(w io.Writer, doc Document) error {
+	checked := &checkedWriter{Writer: w}
+	renderTable(checked, doc)
+	return checked.err
+}
+
+type checkedWriter struct {
+	io.Writer
+	err error
+}
+
+func (w *checkedWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.Writer.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+func renderTable(w io.Writer, doc Document) {
 	m := doc.Meta
 	fmt.Fprintf(w, "Secret Compare %s   run %s\n", m.Version, m.RunID)
 	fmt.Fprintf(w, "Started %s   Duration %s\n",
@@ -193,6 +216,9 @@ func WriteTable(w io.Writer, doc Document) error {
 	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
 	for _, c := range doc.Coverage {
 		notes := c.Reason
+		if c.RegionFallback {
+			notes = "region list fallback " + notes
+		}
 		if c.Note != "" {
 			notes = strings.TrimSpace(c.Note + "; " + notes)
 		}
@@ -222,13 +248,12 @@ func WriteTable(w io.Writer, doc Document) error {
 				detail = r.Note
 			} else if len(r.Allowed) == 0 {
 				verdict = "PASS"
-				detail = "all mutating actions denied"
+				detail = "simulated actions denied for resource *"
 			}
 			fmt.Fprintf(rtw, "  %s\t%s\t%s\n", r.AccountID, verdict, detail)
 		}
 		rtw.Flush()
 	}
-	return nil
 }
 
 func formatReasons(reasons map[string]int) string {

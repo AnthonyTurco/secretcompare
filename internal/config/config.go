@@ -3,7 +3,9 @@ package config
 
 import (
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -194,15 +196,26 @@ func (c *Config) applyDefaults() error {
 		if !accountIDRe.MatchString(a.AccountID) {
 			return fmt.Errorf("accounts[%d]: account_id %q is not a 12 digit AWS account ID", i, a.AccountID)
 		}
-		if a.RoleARN != "" && !strings.Contains(a.RoleARN, a.AccountID) {
-			return fmt.Errorf("accounts[%d]: role_arn %q does not belong to account %s", i, a.RoleARN, a.AccountID)
-		}
 		if a.ExternalID == "" {
 			a.ExternalID = c.Discovery.ExternalID
 		}
 		if a.RoleARN == "" && c.Discovery.RoleARNTemplate != "" {
 			a.RoleARN = ExpandTemplate(c.Discovery.RoleARNTemplate, a.AccountID)
 		}
+		if err := validateRole(*a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRole(a Account) error {
+	if a.RoleARN == "" {
+		return nil
+	}
+	r, err := arn.Parse(a.RoleARN)
+	if err != nil || r.Partition == "" || r.Service != "iam" || r.Region != "" || r.AccountID != a.AccountID || !strings.HasPrefix(r.Resource, "role/") || strings.HasSuffix(r.Resource, "/") {
+		return fmt.Errorf("invalid role ARN for account %s", a.AccountID)
 	}
 	return nil
 }
@@ -242,10 +255,13 @@ type VaultSpec struct {
 // scanning zero regions and reporting success is the worst possible outcome.
 func (c *Config) ExpandVaults() ([]VaultSpec, error) {
 	var out []VaultSpec
-	seen := make(map[string]struct{})
+	seen := make(map[string]VaultSpec)
 	for _, a := range c.Accounts {
 		if !a.IsEnabled() {
 			continue
+		}
+		if err := validateRole(a); err != nil {
+			return nil, err
 		}
 		regions := c.RegionsFor(a)
 		if len(regions) == 0 {
@@ -253,11 +269,7 @@ func (c *Config) ExpandVaults() ([]VaultSpec, error) {
 		}
 		for _, r := range regions {
 			id := VaultID(a.AccountID, r)
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, VaultSpec{
+			spec := VaultSpec{
 				VaultID:         id,
 				AccountID:       a.AccountID,
 				Region:          r,
@@ -267,7 +279,15 @@ func (c *Config) ExpandVaults() ([]VaultSpec, error) {
 				MFASerial:       c.MFASerialFor(a),
 				IncludePrefixes: a.IncludePrefixes,
 				ExcludePrefixes: a.ExcludePrefixes,
-			})
+			}
+			if old, ok := seen[id]; ok {
+				if !reflect.DeepEqual(spec, old) {
+					return nil, fmt.Errorf("conflicting configurations for %s", id)
+				}
+				continue
+			}
+			seen[id] = spec
+			out = append(out, spec)
 		}
 	}
 	return out, nil
@@ -291,6 +311,9 @@ func (c *Config) MFASerialFor(a Account) string {
 
 // RequiresMFASource reports whether any account needs a token source.
 func (c *Config) RequiresMFASource() bool {
+	if c.Discovery.Mode == "organization" {
+		return c.MFASerialFor(Account{}) != ""
+	}
 	for _, a := range c.Accounts {
 		if a.IsEnabled() && c.MFASerialFor(a) != "" {
 			return true

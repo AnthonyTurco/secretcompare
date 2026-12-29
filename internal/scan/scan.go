@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -19,9 +20,10 @@ import (
 // Err is non-nil when identity could not be established; the vault is then
 // recorded as skipped rather than aborting the whole run.
 type Target struct {
-	Vault provider.Vault
-	Prov  provider.Provider
-	Err   error
+	RegionFallback bool
+	Vault          provider.Vault
+	Prov           provider.Provider
+	Err            error
 }
 
 // Options controls scanning behaviour.
@@ -38,14 +40,20 @@ type Options struct {
 
 // VaultResult is the coverage record for one vault.
 type VaultResult struct {
-	VaultID     string         `json:"vault_id"`
-	AccountID   string         `json:"account_id"`
-	Region      string         `json:"region"`
-	Status      string         `json:"status"`
-	Reason      string         `json:"reason,omitempty"`
-	Scanned     int            `json:"scanned"`
-	Skipped     int            `json:"skipped"`
-	SkipReasons map[string]int `json:"skip_reasons,omitempty"`
+	RegionFallback    bool           `json:"region_fallback,omitempty"`
+	Eligible          int            `json:"eligible"`
+	Attempted         int            `json:"attempted"`
+	Capped            int            `json:"capped"`
+	Metrics           map[string]int `json:"metrics,omitempty"`
+	VerificationReads int            `json:"verification_reads,omitempty"`
+	VaultID           string         `json:"vault_id"`
+	AccountID         string         `json:"account_id"`
+	Region            string         `json:"region"`
+	Status            string         `json:"status"`
+	Reason            string         `json:"reason,omitempty"`
+	Scanned           int            `json:"scanned"`
+	Skipped           int            `json:"skipped"`
+	SkipReasons       map[string]int `json:"skip_reasons,omitempty"`
 	// Truncated is set when not every secret in the vault was compared.
 	Truncated bool   `json:"truncated,omitempty"`
 	Note      string `json:"note,omitempty"`
@@ -108,13 +116,24 @@ func (b *budget) take(n int) int {
 
 func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hasher, opt Options, budget *budget) (res VaultResult) {
 	start := time.Now()
-	res = VaultResult{
+	res = VaultResult{RegionFallback: t.RegionFallback,
 		VaultID:     t.Vault.ID,
 		AccountID:   t.Vault.AccountID,
 		Region:      t.Vault.Region,
 		SkipReasons: map[string]int{},
 	}
-	defer func() { res.Duration = time.Since(start).Round(time.Millisecond).String() }()
+	defer func() {
+		if p, ok := t.Prov.(interface{ Metrics() map[string]int }); ok {
+			res.Metrics = p.Metrics()
+		}
+		res.Attempted = res.Scanned + res.Skipped
+		res.Capped = res.Eligible - res.Attempted
+		if res.Attempted > 0 && res.Scanned == 0 {
+			res.Status = "error"
+			res.Reason = "all reads failed"
+		}
+		res.Duration = time.Since(start).Round(time.Millisecond).String()
+	}()
 
 	if t.Err != nil {
 		res.Status = "skipped"
@@ -128,6 +147,7 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 		res.Reason = err.Error()
 		return res
 	}
+	res.Eligible = len(refs)
 	if opt.MaxSecretsPerVault > 0 && len(refs) > opt.MaxSecretsPerVault {
 		refs = refs[:opt.MaxSecretsPerVault]
 		res.Truncated = true
@@ -205,13 +225,7 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 }
 
 func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt Options) {
-	v := sv.Value
-	if opt.Normalize {
-		v = hasher.TrimTrailingNewline(v)
-		if c, ok := hasher.CanonicalJSON(v); ok {
-			v = c
-		}
-	}
+	v := comparisonBytes(sv.Value, opt.Normalize)
 	// Two decimals is plenty to tell boilerplate from a real credential, and
 	// keeps the report readable.
 	entropy := math.Round(hasher.Entropy(v)*100) / 100
@@ -243,6 +257,16 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 	eng.Add(row)
 }
 
+func comparisonBytes(v []byte, normalize bool) []byte {
+	if normalize {
+		v = hasher.TrimTrailingNewline(v)
+		if c, ok := hasher.CanonicalJSON(v); ok {
+			return c
+		}
+	}
+	return v
+}
+
 // Verify re-reads every member of each finding and splits buckets into groups of
 // byte-identical values, converting a probabilistic match into a proven one.
 //
@@ -259,33 +283,45 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, normalize bool) []engine.Bucket {
 	var out []engine.Bucket
 	for _, b := range findings {
-		groups := make(map[string][]engine.Location)
-		var order []string
+		type group struct {
+			value   []byte
+			members []engine.Location
+			digest  hasher.Digest
+		}
+		var groups []*group
+		byDigest := map[hasher.Digest][]*group{}
 		unverified := 0
-
 		for _, m := range b.Members {
-			val, ok := refetch(ctx, targets, m)
+			raw, ok := refetch(ctx, targets, m)
 			if !ok {
 				unverified++
 				continue
 			}
-			if normalize {
-				val = hasher.TrimTrailingNewline(val)
-				if c, ok := hasher.CanonicalJSON(val); ok {
-					val = c
-				}
+			val := comparisonBytes(raw, normalize)
+			if len(val) == 0 {
+				continue
 			}
 			d := h.Digest(val)
-			key := d.Short()
-			if _, seen := groups[key]; !seen {
-				order = append(order, key)
+			var g *group
+			for _, candidate := range byDigest[d] {
+				if bytes.Equal(candidate.value, val) {
+					g = candidate
+					break
+				}
 			}
-			groups[key] = append(groups[key], m)
+			if g == nil {
+				g = &group{value: bytes.Clone(val), digest: d}
+				groups = append(groups, g)
+				byDigest[d] = append(byDigest[d], g)
+			}
+			m.Length = len(val)
+			m.Entropy = math.Round(hasher.Entropy(val)*100) / 100
+			g.members = append(g.members, m)
 		}
 
 		confirmed := 0
-		for _, key := range order {
-			members := groups[key]
+		for _, g := range groups {
+			members := g.members
 			if len(members) < 2 {
 				continue
 			}
@@ -296,13 +332,22 @@ func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Ta
 			// become a same-vault pair once the odd member separates out.
 			nb.Classification = engine.Classify(members)
 			nb.Verified = true
-			nb.Unverified = unverified
-			if confirmed > 1 {
+			nb.Digest = g.digest.Short()
+			nb.Unverified = 0
+			if confirmed == 1 {
+				nb.Unverified = unverified
+			}
+			if b.UsesStableID() {
+				nb.Label = hasher.StableID(g.value)
+			} else if confirmed > 1 {
 				nb.Label = fmt.Sprintf("%s.%d", b.Label, confirmed)
 			}
 			out = append(out, nb)
 		}
 
+		for _, g := range groups {
+			clear(g.value)
+		}
 		if confirmed == 0 && unverified > 0 {
 			// The pass proved nothing either way: some members were unreadable.
 			// Report the finding as unverified. Dropping it would turn an

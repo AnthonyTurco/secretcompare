@@ -142,3 +142,13 @@ func TestResolveRejectsUnknownMode(t *testing.T) {
 		t.Fatal("want an error for an unknown mode")
 	}
 }
+
+func TestHelperErrorPrivate(t *testing.T) {
+	src, err := Resolve(Config{Mode: "command", Command: "echo PRIVATE_MARKER >&2; exit 1"}, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = src.Code(context.Background()); err == nil || strings.Contains(err.Error(), "PRIVATE_MARKER") {
+		t.Fatal("helper stderr leaked")
+	}
+}

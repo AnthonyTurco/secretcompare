@@ -115,6 +115,9 @@ func TrimTrailingNewline(v []byte) []byte {
 //
 // Returns false when the payload is not JSON; callers then fall back to bytes.
 func CanonicalJSON(v []byte) ([]byte, bool) {
+	if !json.Valid(v) {
+		return nil, false
+	}
 	dec := json.NewDecoder(bytes.NewReader(v))
 	dec.UseNumber()
 	var any interface{}

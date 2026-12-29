@@ -9,7 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/smithy-go/middleware"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -38,6 +41,8 @@ type api interface {
 // Provider reads one vault: a single AWS account in a single region.
 type Provider struct {
 	client       api
+	mu           sync.Mutex
+	counts       map[string]int
 	include      []string
 	exclude      []string
 	versionStage string
@@ -52,7 +57,26 @@ type Provider struct {
 
 // New builds a provider for one vault.
 func New(cfg aws.Config, include, exclude []string, versionStage string, parallel int) *Provider {
-	return newProvider(secretsmanager.NewFromConfig(cfg), include, exclude, versionStage, parallel)
+	p := newProvider(nil, include, exclude, versionStage, parallel)
+	p.client = secretsmanager.NewFromConfig(cfg, func(o *secretsmanager.Options) {
+		o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
+			return stack.Initialize.Add(middleware.InitializeMiddlewareFunc("ScanMetrics", func(ctx context.Context, in middleware.InitializeInput, next middleware.InitializeHandler) (middleware.InitializeOutput, middleware.Metadata, error) {
+				out, md, err := next.HandleInitialize(ctx, in)
+				if attempts, ok := retry.GetAttemptResults(md); ok {
+					for _, a := range attempts.Results {
+						if a.Retried {
+							p.count("retries")
+						}
+						if ReasonFor(a.Err) == "Throttled" {
+							p.count("throttles")
+						}
+					}
+				}
+				return out, md, err
+			}), middleware.Before)
+		})
+	})
+	return p
 }
 
 func newProvider(client api, include, exclude []string, versionStage string, parallel int) *Provider {
@@ -60,12 +84,23 @@ func newProvider(client api, include, exclude []string, versionStage string, par
 		parallel = 8
 	}
 	return &Provider{
-		client:       client,
+		client: client, counts: map[string]int{},
 		include:      include,
 		exclude:      exclude,
 		versionStage: versionStage,
 		parallel:     parallel,
 	}
+}
+
+func (p *Provider) count(key string) { p.mu.Lock(); defer p.mu.Unlock(); p.counts[key]++ }
+func (p *Provider) Metrics() map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]int{}
+	for k, v := range p.counts {
+		out[k] = v
+	}
+	return out
 }
 
 // Name implements provider.Provider.
@@ -102,14 +137,29 @@ func (p *Provider) List(ctx context.Context, v provider.Vault) ([]provider.Secre
 	}, func(o *secretsmanager.ListSecretsPaginatorOptions) {
 		o.StopOnDuplicateToken = true
 	})
+	tokens := map[string]bool{}
+	names := map[string]bool{}
 	for pager.HasMorePages() {
+		p.count("list_calls")
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("ListSecrets in %s: %w", v.ID, err)
+			return nil, fmt.Errorf("ListSecrets: %s", ReasonFor(err))
+		}
+		if tok := aws.ToString(page.NextToken); tok != "" {
+			if tokens[tok] {
+				return nil, errors.New("repeated list page token")
+			}
+			tokens[tok] = true
 		}
 		for _, s := range page.SecretList {
+			p.count("listed")
 			name := aws.ToString(s.Name)
+			if name == "" || names[name] {
+				return nil, errors.New("missing or duplicate secret name")
+			}
+			names[name] = true
 			if !p.want(name) {
+				p.count("excluded")
 				continue
 			}
 			ref := provider.SecretRef{
@@ -149,98 +199,95 @@ func (p *Provider) Fetch(ctx context.Context, v provider.Vault, refs []provider.
 
 	values, skips, err := p.fetchBatch(ctx, refs)
 	if err != nil {
-		// A hard failure on the batch call (permission missing, API unavailable)
-		// falls back to individual reads so a partial outage does not lose the
-		// whole vault, and is remembered so later chunks skip the failing path.
-		p.batchUnavailable.Store(true)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if errors.Is(err, errBatchResponse) {
+			return nil, nil, err
+		}
+		reason := ReasonFor(err)
+		p.count("fallback_" + reason)
+		if reason == "AccessDenied" {
+			p.batchUnavailable.Store(true)
+		}
 		return p.fetchOneByOne(ctx, refs)
 	}
 	return values, skips, nil
 }
 
+var errBatchResponse = errors.New("invalid batch response")
+
 func (p *Provider) fetchBatch(ctx context.Context, refs []provider.SecretRef) ([]provider.SecretValue, []provider.Skip, error) {
-	ids := make([]string, 0, len(refs))
-	byID := make(map[string]provider.SecretRef, len(refs))
-	for _, r := range refs {
-		id := secretID(r)
-		ids = append(ids, id)
-		byID[id] = r
+	ids := make([]string, len(refs))
+	index := map[string]int{}
+	for i, r := range refs {
+		ids[i] = secretID(r)
+		index[r.Name] = i
+		if r.ARN != "" {
+			index[r.ARN] = i
+		}
 	}
-
-	// The response is itself paginated. Following it to exhaustion is what keeps
-	// a vault from being silently half-read.
-	pager := secretsmanager.NewBatchGetSecretValuePaginator(p.client,
-		&secretsmanager.BatchGetSecretValueInput{
-			SecretIdList: ids,
-			MaxResults:   aws.Int32(int32(len(ids))),
-		}, func(o *secretsmanager.BatchGetSecretValuePaginatorOptions) {
-			o.Limit = int32(len(ids))
-			o.StopOnDuplicateToken = true
-		})
-
+	// MaxResults is only valid with Filters. Do not set a paginator limit.
+	pager := secretsmanager.NewBatchGetSecretValuePaginator(p.client, &secretsmanager.BatchGetSecretValueInput{SecretIdList: ids})
+	seen := make([]bool, len(refs))
+	tokens := map[string]bool{}
 	var values []provider.SecretValue
 	var skips []provider.Skip
-	pages := 0
+	skip := func(r provider.SecretRef, reason string) {
+		skips = append(skips, provider.Skip{VaultID: r.VaultID, SecretName: r.Name, Reason: reason})
+	}
 	for pager.HasMorePages() {
-		pages++
-		if pages > maxBatchPages {
-			return nil, nil, fmt.Errorf("BatchGetSecretValue for %s did not finish after %d pages", refs[0].VaultID, maxBatchPages)
+		if len(tokens) >= maxBatchPages {
+			return nil, nil, errBatchResponse
 		}
+		p.count("batch_calls")
 		out, err := pager.NextPage(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-
+		if tok := aws.ToString(out.NextToken); tok != "" {
+			if tokens[tok] {
+				return nil, nil, errBatchResponse
+			}
+			tokens[tok] = true
+		}
 		for _, sv := range out.SecretValues {
-			id := aws.ToString(sv.ARN)
-			if id == "" {
-				id = aws.ToString(sv.Name)
-			}
-			// The service echoes the identifier we sent: an ARN when we asked by
-			// ARN, otherwise a name. Match on what we have.
-			ref, ok := byID[id]
+			arn, name := aws.ToString(sv.ARN), aws.ToString(sv.Name)
+			i, ok := index[arn]
 			if !ok {
-				ref, ok = byID[aws.ToString(sv.Name)]
+				i, ok = index[name]
 			}
-			if !ok {
-				ref = provider.SecretRef{
-					VaultID:   refs[0].VaultID,
-					AccountID: refs[0].AccountID,
-					Region:    refs[0].Region,
-					Name:      aws.ToString(sv.Name),
-					ARN:       aws.ToString(sv.ARN),
-				}
+			if !ok || seen[i] {
+				return nil, nil, errBatchResponse
 			}
-			stage := "AWSCURRENT"
-			if len(sv.VersionStages) > 0 {
-				stage = sv.VersionStages[0]
+			r := refs[i]
+			if (name != "" && r.Name != name) || (arn != "" && r.ARN != "" && arn != r.ARN) {
+				return nil, nil, errBatchResponse
 			}
-			val := provider.SecretValue{
-				Ref:          ref,
-				VersionStage: stage,
-				Value:        valueOf(sv.SecretBinary, sv.SecretString),
+			seen[i] = true
+			if sv.SecretBinary == nil && sv.SecretString == nil {
+				skip(r, "MissingValue")
+				continue
 			}
+			val := provider.SecretValue{Ref: r, VersionStage: "AWSCURRENT", Value: valueOf(sv.SecretBinary, sv.SecretString)}
 			if sv.CreatedDate != nil {
 				val.LastChanged = *sv.CreatedDate
 			}
 			values = append(values, val)
 		}
-
 		for _, e := range out.Errors {
-			id := aws.ToString(e.SecretId)
-			ref, ok := byID[id]
-			if !ok {
-				id = ""
+			i, ok := index[aws.ToString(e.SecretId)]
+			if !ok || seen[i] {
+				return nil, nil, errBatchResponse
 			}
-			name := aws.ToString(e.SecretId)
-			if ok {
-				name = ref.Name
-			}
-			skips = append(skips, provider.Skip{
-				VaultID:    refs[0].VaultID,
-				SecretName: name,
-				Reason:     ReasonForCode(aws.ToString(e.ErrorCode)),
-			})
+			seen[i] = true
+			skip(refs[i], ReasonForCode(aws.ToString(e.ErrorCode)))
+		}
+		p.count("batch_successes")
+	}
+	for i, r := range refs {
+		if !seen[i] {
+			skip(r, "MissingResponse")
 		}
 	}
 	return values, skips, nil
@@ -250,6 +297,10 @@ func (p *Provider) fetchOneByOne(ctx context.Context, refs []provider.SecretRef)
 	var values []provider.SecretValue
 	var skips []provider.Skip
 	for _, r := range refs {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		p.count("single_calls")
 		out, err := p.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 			SecretId:     aws.String(secretID(r)),
 			VersionStage: aws.String(p.versionStage),
@@ -262,10 +313,11 @@ func (p *Provider) fetchOneByOne(ctx context.Context, refs []provider.SecretRef)
 			})
 			continue
 		}
-		stage := p.versionStage
-		if len(out.VersionStages) > 0 {
-			stage = out.VersionStages[0]
+		if out.SecretString == nil && out.SecretBinary == nil {
+			skips = append(skips, provider.Skip{VaultID: r.VaultID, SecretName: r.Name, Reason: "MissingValue"})
+			continue
 		}
+		stage := p.versionStage
 		v := provider.SecretValue{
 			Ref:          r,
 			VersionStage: stage,
@@ -329,7 +381,7 @@ func ReasonForCode(code string) string {
 	case "":
 		return "Error"
 	default:
-		return code
+		return "Error"
 	}
 }
 

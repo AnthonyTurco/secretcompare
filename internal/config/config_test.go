@@ -196,3 +196,26 @@ func TestOrganizationTemplateNeedsPlaceholder(t *testing.T) {
 		t.Errorf("valid template rejected: %v", err)
 	}
 }
+
+func TestDiscoveryMFAAndRoleBoundaries(t *testing.T) {
+	c := baseConfig()
+	c.Discovery.Mode = "organization"
+	c.MFA.Serial = "device"
+	c.Accounts = nil
+	if !c.RequiresMFASource() {
+		t.Fatal("discovery must resolve MFA")
+	}
+	c = baseConfig()
+	c.Accounts[0].RoleARN = "arn:aws:iam::999999999999:role/111122223333"
+	if c.applyDefaults() == nil {
+		t.Fatal("substring account accepted")
+	}
+	c = baseConfig()
+	c.Run.Regions = []string{"us-east-1"}
+	a := c.Accounts[0]
+	a.Profile = "other"
+	c.Accounts = append(c.Accounts, a)
+	if _, err := c.ExpandVaults(); err == nil {
+		t.Fatal("conflict silently ignored")
+	}
+}

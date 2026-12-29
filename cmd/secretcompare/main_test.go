@@ -1,0 +1,140 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/anthonyturco/secretcompare/internal/report"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestCLIWithScriptedAWS(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var lists atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				target := r.Header.Get("X-Amz-Target")
+				switch {
+				case target == "":
+					account := "111122223333"
+					if tc.name == "wrong" {
+						account = "444455556666"
+					}
+					w.Header().Set("Content-Type", "text/xml")
+					fmt.Fprintf(w, "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>%s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>", account)
+				case strings.HasSuffix(target, ".ListSecrets"):
+					lists.Add(1)
+					if tc.name == "badlist" {
+						w.WriteHeader(403)
+						fmt.Fprint(w, `{"__type":"AccessDeniedException","message":"PRIVATE_MARKER"}`)
+						return
+					}
+					if tc.name == "empty" {
+						fmt.Fprint(w, `{"SecretList":[]}`)
+						return
+					}
+					fmt.Fprint(w, `{"SecretList":[{"Name":"a"},{"Name":"b"}]}`)
+				case strings.HasSuffix(target, ".BatchGetSecretValue"):
+					var in struct {
+						SecretIdList []string
+						MaxResults   *int
+					}
+					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.MaxResults != nil {
+						t.Error("bad batch request")
+					}
+					if tc.name == "denied" {
+						fmt.Fprint(w, `{"Errors":[{"SecretId":"a","ErrorCode":"AccessDeniedException"},{"SecretId":"b","ErrorCode":"AccessDeniedException"}]}`)
+						return
+					}
+					if tc.name == "partial" {
+						fmt.Fprint(w, `{"SecretValues":[{"Name":"a","SecretString":"PRIVATE_MARKER"}]}`)
+						return
+					}
+					var values []map[string]string
+					for _, name := range in.SecretIdList {
+						v := "PRIVATE_MARKER"
+						if tc.name == "single" {
+							v += name
+						}
+						values = append(values, map[string]string{"Name": name, "SecretString": v})
+					}
+					json.NewEncoder(w).Encode(map[string]any{"SecretValues": values})
+				default:
+					t.Error("unexpected call")
+					w.WriteHeader(400)
+				}
+			}))
+			defer server.Close()
+			for k, v := range map[string]string{"AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture", "AWS_SESSION_TOKEN": "", "AWS_PROFILE": "", "AWS_CONFIG_FILE": dir + "/none", "AWS_SHARED_CREDENTIALS_FILE": dir + "/none", "AWS_EC2_METADATA_DISABLED": "true", "AWS_ENDPOINT_URL_STS": server.URL, "AWS_ENDPOINT_URL_SECRETS_MANAGER": server.URL, "AWS_ENDPOINT_URL": server.URL, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false"} {
+				t.Setenv(k, v)
+			}
+			cfg := dir + "/vaults.yaml"
+			out := dir + "/result"
+			if err := os.WriteFile(cfg, []byte("run:\n  regions: [us-east-1, us-west-2]\naccounts:\n  - account_id: '111122223333'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Use a single region for unique-value cases.
+			if tc.name != "wrong" {
+				if err := os.WriteFile(cfg, []byte("run:\n  regions: [us-east-1]\naccounts:\n  - account_id: '111122223333'\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := run([]string{"--config", cfg, "--format", "json", "--out", out, "--verify", "--fail-on-incomplete", "--debug"})
+			data, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "PRIVATE_MARKER") {
+				t.Fatal("diagnostic leak")
+			}
+			var doc report.Document
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || len(doc.Coverage) == 0 || doc.Meta.Incomplete != (tc.want == 2) {
+				t.Fatalf("exit %d, coverage %+v", got, doc.Coverage)
+			}
+			if tc.name == "wrong" && lists.Load() != 0 {
+				t.Fatal("listed wrong account")
+			}
+			if tc.name == "match" && (len(doc.Findings) != 1 || !doc.Findings[0].Verified || doc.Coverage[0].VerificationReads != 2) {
+				t.Fatal("missing verification")
+			}
+		})
+	}
+}
+
+func TestPrivateReport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "result.csv")
+	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(path, func(w io.Writer) error { return errors.New("failed") }); err == nil {
+		t.Fatal("lost write error")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old" {
+		t.Fatal("clobbered old report")
+	}
+	if err := output(path, "csv", report.Document{Meta: report.Meta{Incomplete: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path, path + ".coverage.json"} {
+		info, err := os.Stat(name)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("unsafe output")
+		}
+	}
+}
