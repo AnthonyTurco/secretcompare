@@ -23,19 +23,36 @@ func Accounts(ctx context.Context, base aws.Config, tmpl, externalID string, inc
 	if tmpl == "" {
 		return nil, fmt.Errorf("discovery.role_arn_template is required in organization mode")
 	}
-	client := organizations.NewFromConfig(base)
+	return accounts(ctx, organizations.NewFromConfig(base), tmpl, externalID, include, exclude, regions)
+}
+func accounts(ctx context.Context, client organizations.ListAccountsAPIClient, tmpl, externalID string, include, exclude, regions []string) ([]config.Account, error) {
 
 	inc := set(include)
 	exc := set(exclude)
+	missing := set(include)
+	for id := range exc {
+		delete(missing, id)
+	}
 
 	var out []config.Account
 	p := organizations.NewListAccountsPaginator(client, &organizations.ListAccountsInput{})
+	tokens := map[string]bool{}
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("organizations ListAccounts: %w", err)
+			return nil, fmt.Errorf("organizations ListAccounts failed")
+		}
+		if tok := aws.ToString(page.NextToken); tok != "" {
+			if tokens[tok] {
+				return nil, fmt.Errorf("repeated organization page token")
+			}
+			tokens[tok] = true
 		}
 		for _, a := range page.Accounts {
+			if a.State == "" || aws.ToString(a.Id) == "" {
+				return nil, fmt.Errorf("Organizations returned an account without ID or state")
+			}
+			delete(missing, aws.ToString(a.Id))
 			if a.State != orgtypes.AccountStateActive {
 				continue
 			}
@@ -55,6 +72,9 @@ func Accounts(ctx context.Context, base aws.Config, tmpl, externalID string, inc
 				Regions:    regions,
 			})
 		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("Organizations did not return %d explicitly requested account(s)", len(missing))
 	}
 	return out, nil
 }

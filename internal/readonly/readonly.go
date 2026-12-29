@@ -1,24 +1,19 @@
-// Package readonly proves, per account, that the scanning role cannot mutate.
-//
-// The binary links no write API, so this is a second, independent line of
-// defence: it asks IAM whether any mutating action would be permitted to the
-// role the tool is actually running as.
+// Package readonly reports the results of scoped IAM policy simulations.
 package readonly
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
-	"github.com/aws/smithy-go"
 )
 
 // MutatingActions is the set of Secrets Manager write actions that must be denied.
 var MutatingActions = []string{
+	"secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy",
 	"secretsmanager:CreateSecret",
 	"secretsmanager:PutSecretValue",
 	"secretsmanager:UpdateSecret",
@@ -52,7 +47,7 @@ func (r Result) OK() bool { return r.Checked && len(r.Allowed) == 0 }
 // A missing iam:SimulatePrincipalPolicy permission downgrades the check to a
 // note rather than blocking the run: a run that cannot prove itself read-only is
 // still worth completing, and the coverage report says so.
-func Check(ctx context.Context, cfg aws.Config, accountID string) Result {
+func Check(ctx context.Context, cfg aws.Config, accountID, roleARN string) Result {
 	res := Result{AccountID: accountID}
 
 	stsClient := sts.NewFromConfig(cfg)
@@ -64,24 +59,59 @@ func Check(ctx context.Context, cfg aws.Config, accountID string) Result {
 	principal := aws.ToString(who.Arn)
 	res.Principal = principal
 
-	client := iam.NewFromConfig(cfg)
-	out, err := client.SimulatePrincipalPolicy(ctx, &iam.SimulatePrincipalPolicyInput{
-		PolicySourceArn: aws.String(iamPrincipalARN(principal)),
-		ActionNames:     MutatingActions,
-		ResourceArns:    []string{"*"},
-	})
-	if err != nil {
-		res.Note = "iam:SimulatePrincipalPolicy unavailable: " + brief(err)
+	if aws.ToString(who.Account) != accountID {
+		res.Note = "caller account mismatch"
 		return res
 	}
+	source := iamPrincipalARN(principal)
+	if roleARN != "" {
+		source = roleARN
+	}
+	return simulate(ctx, iam.NewFromConfig(cfg), source, res)
+}
 
-	res.Checked = true
-	for _, r := range out.EvaluationResults {
-		action := aws.ToString(r.EvalActionName)
-		if r.EvalDecision == "allowed" {
-			res.Allowed = append(res.Allowed, action)
+func simulate(ctx context.Context, client iam.SimulatePrincipalPolicyAPIClient, source string, res Result) Result {
+	in := &iam.SimulatePrincipalPolicyInput{PolicySourceArn: aws.String(source), ActionNames: MutatingActions, ResourceArns: []string{"*"}}
+	pending := map[string]bool{}
+	for _, action := range MutatingActions {
+		pending[action] = true
+	}
+	tokens := map[string]bool{}
+	res.Note = "incomplete simulation"
+	for {
+		out, err := client.SimulatePrincipalPolicy(ctx, in)
+		if err != nil {
+			res.Note = "iam:SimulatePrincipalPolicy unavailable: " + brief(err)
+			return res
 		}
-		res.Denied = append(res.Denied, action)
+		for _, r := range out.EvaluationResults {
+			action := aws.ToString(r.EvalActionName)
+			if !pending[action] || len(r.MissingContextValues) > 0 {
+				return res
+			}
+			delete(pending, action)
+			switch r.EvalDecision {
+			case "allowed":
+				res.Allowed = append(res.Allowed, action)
+			case "implicitDeny", "explicitDeny":
+				res.Denied = append(res.Denied, action)
+			default:
+				return res
+			}
+		}
+		if !out.IsTruncated {
+			break
+		}
+		token := aws.ToString(out.Marker)
+		if token == "" || tokens[token] {
+			return res
+		}
+		tokens[token] = true
+		in.Marker = out.Marker
+	}
+	if len(pending) == 0 {
+		res.Checked = true
+		res.Note = ""
 	}
 	return res
 }
@@ -112,9 +142,5 @@ func iamPrincipalARN(callerARN string) string {
 
 // brief reduces an SDK error to a category, so nothing sensitive reaches output.
 func brief(err error) string {
-	var api smithy.APIError
-	if errors.As(err, &api) {
-		return api.ErrorCode()
-	}
 	return fmt.Sprintf("%T", err)
 }

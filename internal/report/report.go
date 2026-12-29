@@ -78,7 +78,7 @@ func Build(runID string, started, finished time.Time, findings []engine.Bucket, 
 		meta.SecretsSkipped += c.Skipped
 		// A secret that could not be read is a comparison that never happened,
 		// so partial skips make coverage incomplete just as a skipped vault does.
-		if c.Status != "ok" || c.Truncated || c.Skipped > 0 {
+		if c.VerificationFailures > 0 || c.RegionFallback || c.Status != "ok" || c.Truncated || c.Skipped > 0 {
 			meta.Incomplete = true
 		}
 	}
@@ -112,7 +112,7 @@ func WriteJSON(w io.Writer, doc Document) error {
 // WriteCSV emits one row per member, so it pivots cleanly in a spreadsheet.
 func WriteCSV(w io.Writer, doc Document) error {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
+
 	if err := cw.Write([]string{
 		"classification", "bucket", "verified", "account_id", "vault_id",
 		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
@@ -139,11 +139,34 @@ func WriteCSV(w io.Writer, doc Document) error {
 			}
 		}
 	}
+	cw.Flush()
 	return cw.Error()
 }
 
 // WriteTable is the human view: findings first, coverage second.
 func WriteTable(w io.Writer, doc Document) error {
+	checked := &checkedWriter{Writer: w}
+	renderTable(checked, doc)
+	return checked.err
+}
+
+type checkedWriter struct {
+	io.Writer
+	err error
+}
+
+func (w *checkedWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.Writer.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+func renderTable(w io.Writer, doc Document) {
 	m := doc.Meta
 	fmt.Fprintf(w, "Secret Compare %s   run %s\n", m.Version, m.RunID)
 	fmt.Fprintf(w, "Started %s   Duration %s\n",
@@ -151,7 +174,9 @@ func WriteTable(w io.Writer, doc Document) error {
 	fmt.Fprintf(w, "Accounts %d   Vaults %d   Secrets scanned %s   skipped %s   suppressed %d\n\n",
 		m.Accounts, m.Vaults, num(m.SecretsScanned), num(m.SecretsSkipped), m.Suppressed)
 
-	if len(doc.Findings) == 0 {
+	if len(doc.Findings) == 0 && m.Incomplete {
+		fmt.Fprintln(w, "No matches observed in the scanned subset. Coverage is incomplete.")
+	} else if len(doc.Findings) == 0 {
 		fmt.Fprintln(w, "No findings: no two secrets share a value under the current filters.")
 	} else {
 		fmt.Fprintf(w, "FINDINGS (%d)\n", len(doc.Findings))
@@ -193,6 +218,12 @@ func WriteTable(w io.Writer, doc Document) error {
 	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
 	for _, c := range doc.Coverage {
 		notes := c.Reason
+		if c.VerificationFailures > 0 {
+			notes = fmt.Sprintf("verification failed for %d member(s) %s", c.VerificationFailures, notes)
+		}
+		if c.RegionFallback {
+			notes = "region list fallback " + notes
+		}
 		if c.Note != "" {
 			notes = strings.TrimSpace(c.Note + "; " + notes)
 		}
@@ -206,7 +237,7 @@ func WriteTable(w io.Writer, doc Document) error {
 
 	if m.Incomplete {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "COVERAGE INCOMPLETE: some vaults were skipped, errored or truncated. Run again before treating this as complete.")
+		fmt.Fprintln(w, "COVERAGE INCOMPLETE: some vaults, secrets or verification reads were incomplete. Run again before treating this as complete.")
 	}
 
 	if len(doc.ReadOnly) > 0 {
@@ -217,18 +248,17 @@ func WriteTable(w io.Writer, doc Document) error {
 		for _, r := range doc.ReadOnly {
 			verdict := "FAIL"
 			detail := strings.Join(r.Allowed, ", ")
-			if !r.Checked {
+			if !r.Checked && len(r.Allowed) == 0 {
 				verdict = "UNVERIFIED"
 				detail = r.Note
 			} else if len(r.Allowed) == 0 {
 				verdict = "PASS"
-				detail = "all mutating actions denied"
+				detail = "simulated actions denied for resource *"
 			}
 			fmt.Fprintf(rtw, "  %s\t%s\t%s\n", r.AccountID, verdict, detail)
 		}
 		rtw.Flush()
 	}
-	return nil
 }
 
 func formatReasons(reasons map[string]int) string {

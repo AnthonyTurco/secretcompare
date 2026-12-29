@@ -331,7 +331,7 @@ func TestVerifyReclassifiesSplitBucket(t *testing.T) {
 	for _, tg := range targets {
 		byID[tg.Vault.ID] = tg
 	}
-	verified := scan.Verify(context.Background(), findings, byID, h, false)
+	verified := scan.Verify(context.Background(), findings, byID, h, scan.VerifyOptions{})
 
 	if len(verified) != 1 {
 		t.Fatalf("verified findings = %d, want 1", len(verified))
@@ -366,7 +366,7 @@ func TestVerifyKeepsFindingWhenNothingCanBeReread(t *testing.T) {
 	byID := map[string]scan.Target{}
 	byID[targets[0].Vault.ID] = targets[0]
 	byID[targets[1].Vault.ID] = targets[1]
-	verified := scan.Verify(context.Background(), findings, byID, h, false)
+	verified := scan.Verify(context.Background(), findings, byID, h, scan.VerifyOptions{})
 
 	if len(verified) != 1 {
 		t.Fatalf("verified findings = %d, want the original kept", len(verified))
@@ -408,7 +408,7 @@ func TestVerifyDropsDisprovenMatch(t *testing.T) {
 	for _, tg := range targets {
 		byID[tg.Vault.ID] = tg
 	}
-	if got := scan.Verify(context.Background(), findings, byID, h, false); len(got) != 0 {
+	if got := scan.Verify(context.Background(), findings, byID, h, scan.VerifyOptions{}); len(got) != 0 {
 		t.Fatalf("verified findings = %d, want 0: the values differ on re-read", len(got))
 	}
 }
@@ -437,5 +437,29 @@ func TestPartialSkipsMakeCoverageIncomplete(t *testing.T) {
 	doc := report.Build("r", time.Now(), time.Now(), nil, cov, nil, 0, 0)
 	if !doc.Meta.Incomplete {
 		t.Error("a vault with a skipped secret is incomplete coverage: that secret was never compared")
+	}
+}
+
+func TestRotationRefreshesMetadata(t *testing.T) {
+	v := vault("111111111111", "us-east-1")
+	p := &fake.Provider{Vault: v, Secrets: []fake.Secret{{Name: "a", Value: []byte("old")}, {Name: "b", Value: []byte("old")}}}
+	target := scan.Target{Vault: v, Prov: p}
+	h, err := hasher.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Wipe()
+	eng := engine.New(engine.Config{StableIDs: true})
+	scan.Run(context.Background(), []scan.Target{target}, eng, h, scan.Options{StableIDs: true})
+	next := []byte("rotated-value")
+	for i := range p.Secrets {
+		p.Secrets[i].Value = next
+	}
+	got := scan.Verify(context.Background(), eng.Findings(""), map[string]scan.Target{v.ID: target}, h, scan.VerifyOptions{})
+	if len(got) != 1 || got[0].Label != hasher.StableID(next) || got[0].Digest != h.Digest(next).Short() || got[0].Members[0].Length != len(next) {
+		t.Fatal("stale rotation metadata")
+	}
+	if _, ok := hasher.CanonicalJSON([]byte("123 extra")); ok {
+		t.Fatal("accepted trailing input")
 	}
 }

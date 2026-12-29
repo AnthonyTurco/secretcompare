@@ -41,8 +41,12 @@ func Enabled(ctx context.Context, d Describer) ([]string, error) {
 	var names []string
 	for _, r := range out.Regions {
 		name := aws.ToString(r.RegionName)
-		if name == "" || !enabled[aws.ToString(r.OptInStatus)] {
+		status := aws.ToString(r.OptInStatus)
+		if status == "not-opted-in" {
 			continue
+		}
+		if name == "" || !enabled[status] {
+			return nil, errors.New("incomplete DescribeRegions response")
 		}
 		names = append(names, name)
 	}

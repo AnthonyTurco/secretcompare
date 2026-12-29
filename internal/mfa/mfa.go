@@ -126,6 +126,7 @@ func (s *commandSource) Code(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", s.command)
 	// Only stdout is read: a generator that prints diagnostics to stderr must
 	// not corrupt the code, and stderr may contain material we should not keep.
+	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -133,7 +134,7 @@ func (s *commandSource) Code(ctx context.Context) (string, error) {
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("mfa command exited %d: %s", exitErr.ExitCode(), firstLine(string(exitErr.Stderr)))
+			return "", fmt.Errorf("mfa command exited %d", exitErr.ExitCode())
 		}
 		return "", fmt.Errorf("mfa command failed: %w", err)
 	}
@@ -177,15 +178,4 @@ func Normalize(raw string) (string, error) {
 		}
 	}
 	return s, nil
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	s = strings.TrimSpace(s)
-	if len(s) > 120 {
-		s = s[:119] + "…"
-	}
-	return s
 }

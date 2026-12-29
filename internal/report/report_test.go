@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,17 @@ func TestTableExplainsTruncationAndUnverified(t *testing.T) {
 	for _, want := range []string{"2 could not be re-read", "stopped: global secret cap reached"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table does not say %q", want)
+		}
+	}
+}
+
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return 0, io.ErrShortWrite }
+func TestRendererErrors(t *testing.T) {
+	for _, format := range []string{"csv", "table", "json"} {
+		if Write(shortWriter{}, Document{}, format) == nil {
+			t.Error(format)
 		}
 	}
 }

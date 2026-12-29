@@ -34,7 +34,6 @@ func TestEnabledFollowsTheAccountsOwnOptIns(t *testing.T) {
 		r("us-west-2", "opt-in-not-required"),
 		r("ap-southeast-7", "opted-in"),
 		r("mx-central-1", "not-opted-in"),
-		r("", "opted-in"),
 	}}}
 	got, err := Enabled(context.Background(), d)
 	if err != nil {
@@ -57,5 +56,14 @@ func TestEnabledSurfacesFailure(t *testing.T) {
 	empty := &fakeDescriber{out: &ec2.DescribeRegionsOutput{Regions: []types.Region{r("x", "not-opted-in")}}}
 	if _, err := Enabled(context.Background(), empty); err == nil {
 		t.Fatal("an empty list is an error, not an instruction to scan nothing")
+	}
+}
+
+func TestIncompleteInventory(t *testing.T) {
+	for _, bad := range []types.Region{r("", "opted-in"), r("us-east-2", "")} {
+		d := &fakeDescriber{out: &ec2.DescribeRegionsOutput{Regions: []types.Region{r("us-east-1", "opt-in-not-required"), bad}}}
+		if _, err := Enabled(context.Background(), d); err == nil {
+			t.Error("unresolved region silently dropped")
+		}
 	}
 }

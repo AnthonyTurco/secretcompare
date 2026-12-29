@@ -229,7 +229,7 @@ code with each assume could succeed for about one account per window.
   role sessions derived from it are capped at one hour.
 - If a device is configured and no source is available and stdin is not a terminal, the run fails
   immediately with a message naming the fix. It never blocks on a read that cannot complete.
-- A command's stderr never contaminates the code. On failure one truncated line is shown.
+- A command's stderr never contaminates the code. Helper stderr is discarded on failure.
 - `aws:MultiFactorAuthAge` counts from the one authentication at the start of the run. A trust
   policy that limits it can refuse accounts assumed late in a long run.
 - The SDK's `stscreds` helper is not used for the assume, because it captures its options once and
@@ -271,7 +271,7 @@ Discovery never implies access: an account discovered but lacking the role is a 
   must be updated by hand, so granting the permission is preferred.
 - **FR-4 Retrieval.** Prefer `BatchGetSecretValue` (up to 20 secrets per call); fall back to
   per-secret `GetSecretValue`. `BatchGetSecretValue` is itself paginated and is followed to
-  exhaustion, so a chunk is never partially read. A batch call that fails outright is remembered:
+  exhaustion, so a chunk is never partially read. A batch permission denial is remembered:
   later chunks go straight to individual reads instead of repeating the failing call.
   `AWSCURRENT` only by default; because the batch call cannot select a version, `--version-stage`
   forces the per-secret path.
@@ -303,9 +303,11 @@ so, and `--fail-on-incomplete` exits `2`.
 
 ### Caps
 
-`--max-secrets` (run-wide) and `--max-secrets-per-vault` are enforced **before each fetch**. A cap
-bounds API calls and the number of values ever resident, not merely the report. Reaching it stops
-further fetching and marks the affected vaults `truncated`, with the reason.
+`--max-secrets` (run-wide) and `--max-secrets-per-vault` limit first-pass references before dispatch.
+List calls, retries, fallback and verification reads are separate. Capped
+vaults and region discovery fallback make coverage incomplete. A successful
+empty inventory is distinct from all reads failing, which exits 2. CSV files
+have a .coverage.json companion and streamed CSV emits totals on stderr.
 
 ### Verification (`--verify`)
 

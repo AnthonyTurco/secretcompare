@@ -2,7 +2,7 @@ package awsprovider
 
 import (
 	"context"
-	"errors"
+
 	"strings"
 	"sync"
 	"testing"
@@ -136,12 +136,9 @@ func TestBatchTerminatesOnRepeatedToken(t *testing.T) {
 	}}
 	p := newProvider(api, nil, nil, "AWSCURRENT", 1)
 
-	values, _, err := p.Fetch(context.Background(), testVault, refs(2))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(values) != 2 {
-		t.Fatalf("values = %d, want 2", len(values))
+	_, _, err := p.Fetch(context.Background(), testVault, refs(2))
+	if err == nil {
+		t.Fatal("repeated token must mark the chunk incomplete")
 	}
 	if api.batchCalls > 2 {
 		t.Fatalf("batch calls = %d: a repeated token must stop pagination", api.batchCalls)
@@ -152,7 +149,7 @@ func TestBatchTerminatesOnRepeatedToken(t *testing.T) {
 // chunk discovers it; every later chunk must go straight to individual reads
 // rather than paying for the failing call again.
 func TestBatchFailureIsRemembered(t *testing.T) {
-	api := &fakeAPI{batchErr: errors.New("AccessDeniedException")}
+	api := &fakeAPI{batchErr: &stubAPIError{code: "AccessDeniedException"}}
 	p := newProvider(api, nil, nil, "AWSCURRENT", 1)
 	ctx := context.Background()
 
@@ -277,5 +274,33 @@ func TestListPaginatesAndFilters(t *testing.T) {
 	}
 	if !strings.HasPrefix(got[0].ARN, "arn:aws:secretsmanager") {
 		t.Errorf("ARN not carried: %q", got[0].ARN)
+	}
+}
+
+func TestBatchIntegrity(t *testing.T) {
+	for _, name := range []string{"s0", "unknown"} {
+		api := &fakeAPI{batchPages: []*secretsmanager.BatchGetSecretValueOutput{{SecretValues: []types.SecretValueEntry{entry("s0", "v"), entry(name, "w")}}}}
+		p := newProvider(api, nil, nil, "AWSCURRENT", 1)
+		if _, _, err := p.Fetch(context.Background(), testVault, refs(2)); err == nil {
+			t.Fatal("duplicate or unknown response accepted")
+		}
+	}
+	api := &fakeAPI{batchErr: &stubAPIError{code: "ThrottlingException"}}
+	p := newProvider(api, nil, nil, "AWSCURRENT", 1)
+	for i := 0; i < 2; i++ {
+		if _, _, err := p.Fetch(context.Background(), testVault, refs(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.Metrics()["fallback_Throttled"] != 2 {
+		t.Fatal("transient error disabled batches")
+	}
+}
+
+func TestIndividualReadRequiresMatchingIdentity(t *testing.T) {
+	api := &fakeAPI{gets: map[string]*secretsmanager.GetSecretValueOutput{"s0": {Name: aws.String("other"), SecretString: aws.String("fixture")}}}
+	values, skips, err := newProvider(api, nil, nil, "AWSPREVIOUS", 1).Fetch(context.Background(), testVault, refs(1))
+	if err != nil || len(values) != 0 || len(skips) != 1 || skips[0].Reason != "UnexpectedResponse" {
+		t.Fatal("wrong secret attributed to requested name")
 	}
 }

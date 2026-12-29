@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+version=${1:?supply a v-prefixed release version}
+out=${2:-dist}
+mkdir -p "$out"
+for target in linux-amd64 linux-arm64 darwin-arm64; do
+  CGO_ENABLED=0 GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$out/secretcompare-$target" ./cmd/secretcompare
+done
+host="$out/secretcompare-$(go env GOOS)-$(go env GOARCH)"
+actual=$("$host" --version)
+[[ "$actual" == "secretcompare ${version#v}" ]] || { echo "Version mismatch for $version ($actual)" >&2; exit 1; }
+(cd "$out" && shasum -a 256 secretcompare-{linux-amd64,linux-arm64,darwin-arm64} > SHA256SUMS && shasum -a 256 -c SHA256SUMS)

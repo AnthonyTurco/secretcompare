@@ -90,3 +90,15 @@ func TestCanonicalJSONSortsKeys(t *testing.T) {
 		t.Fatal("non-JSON must not be canonicalised")
 	}
 }
+
+func TestLossyJSONFallsBackToBytes(t *testing.T) {
+	for _, v := range [][]byte{[]byte("{\"k\":1,\"\\u006b\":2}"), {'"', 0xff, '"'}} {
+		if _, ok := CanonicalJSON(v); ok {
+			t.Error("ambiguous JSON was normalized")
+		}
+	}
+	got, ok := CanonicalJSON([]byte("[[],{},null,1.0]"))
+	if !ok || string(got) != "[[],{},null,1.0]" {
+		t.Error("changed empty container or number")
+	}
+}

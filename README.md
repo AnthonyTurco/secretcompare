@@ -35,9 +35,11 @@ attacked with a dictionary or rainbow table.
 **No secret value can reach the output.** No renderer has access to a value; the
 report types contain only names, digests, lengths and timestamps.
 
-**Read-only twice over.** No mutating AWS API is linked into the binary, so no
-code path can call one. Separately, `--assert-read-only` asks IAM, per account,
-whether any mutating action is permitted to the role actually being used.
+**Read-only checks.** The scanner uses list and read calls for secrets. Optional
+--assert-read-only simulates the listed mutations against resource *. PASS only
+describes those simulated conditions. Resource-specific grants can differ.
+Grant iam:SimulatePrincipalPolicy on the relevant IAM principal for this check.
+Without it the verdict is UNVERIFIED. A verdict is advisory.
 
 ## Vault model
 
@@ -48,7 +50,7 @@ are in different vaults, and matching values there are still a finding.
 
 ## Install
 
-Prebuilt static binaries are in `dist/`:
+Download binaries from [GitHub Releases](https://github.com/AnthonyTurco/secretcompare/releases). For releases with SHA256SUMS, verify downloaded binaries against the corresponding entries.
 
 | File | Platform |
 |---|---|
@@ -82,7 +84,12 @@ and requiring an external ID:
 ```
 
 Permissions (see `policy/secrets-read-only.json`): list and read only, `ec2:DescribeRegions` for
-`--all-regions`, plus an explicit `Deny` on every mutating action as a second line of defence.
+`--all-regions`, plus explicit denies on mutation and resource-policy changes.
+Replace the trust principal and external ID. For MFA-protected roles add a Bool
+condition requiring aws:MultiFactorAuthPresent. Replace $REGION in the KMS
+condition with the target region, using a list of regional service names for
+multiple regions. Restrict decryption to the required key ARNs where possible.
+Check that the key policies allow the role.
 
 ### 2. Nominate the accounts
 
@@ -153,8 +160,7 @@ code at startup, so the tool calls STS directly.
 
 If the first code is refused, which usually means it has already been used in
 its window, the tool says so, waits for the next 30-second window and asks once
-more. A command's stderr never contaminates the code; if the command fails, one
-truncated line of its stderr is shown to explain why.
+more. Helper stderr is discarded even on failure.
 
 Per-account overrides work in both directions:
 
@@ -253,7 +259,7 @@ output; it never changes what is scanned.
 | `--verify` | off | Re-read matches and byte-compare, proving them |
 | `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
 | `--fail-on-incomplete` | off | Exit `2` if any vault was skipped, truncated, or had unread secrets |
-| `--max-secrets` | config | Global cap, enforced before each fetch |
+| `--max-secrets` | config | Global first-pass limit |
 | `--max-secrets-per-vault` | config | Per-vault cap |
 | `--all-regions` | off | Scan every region each account has enabled |
 | `--concurrency` | `8` | Vaults scanned in parallel |
@@ -271,9 +277,20 @@ so the report says `COVERAGE INCOMPLETE` and `--fail-on-incomplete` exits `2`.
 An empty-valued secret is never compared: it has no value, and every empty value
 hashes alike.
 
-`--max-secrets` is enforced **before** each fetch. Hitting it stops further API
-calls and marks the affected vaults `truncated` with the reason, so a capped run
-can never look like a complete one.
+Caps limit first-pass secret references. Listing, retries, fallback calls and
+verification can make additional requests. JSON coverage distinguishes eligible,
+attempted and capped counts, verification reads, and first-pass provider metrics.
+A region fallback or failed verification read makes coverage incomplete, even
+if the final classification filter hides the affected finding. JSON reports
+include per-vault verification_reads and verification_failures. Organization
+discovery rejects requested IDs absent from the inventory. Inactive accounts
+remain out of scope. Use an enabled region in your base AWS profile for STS
+and region discovery. Without one the default is us-east-1.
+
+If no values can be read despite
+failed reads, the run exits 2. A successful empty scan remains valid.
+CSV files include a separate .coverage.json companion. Streamed CSV prints
+coverage totals to stderr. Output files are replaced with private files.
 
 With `--verify`, a matched bucket is re-read and byte-compared. It may split into
 pieces that are re-classified from the members each piece actually has, and any
@@ -326,3 +343,20 @@ go run ./cmd/secretcompare-demo json
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### AWS acceptance runs
+
+Use only approved non-production fixtures. Build the CLI first. The helper
+uses a temporary private metadata report and prints aggregate JSON on stdout.
+Keep stderr private. Set the expected finding count from the fixture manifest.
+
+```sh
+python3 scripts/validate-aws.py fixtures.local.yaml --expected-findings 1
+python3 scripts/validate-aws.py scale.local.yaml --scale --expected-findings 1500
+```
+
+The first command requires multiple accounts, verified matches and successful
+policy simulations. Check the expected pair and opt-in region inventory separately.
+The scale command checks 50 accounts with three regions each, 500 reads per vault,
+and a wall time below 900 seconds. It uses configured scope and caps. Use an
+uncapped fixture configuration with AWSCURRENT and inspect the batch counters.
