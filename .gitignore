@@ -9,3 +9,6 @@ vaults.yaml
 # Build output. Binaries are attached to GitHub releases, not committed.
 /dist/
 /secretcompare
+
+# macOS Finder metadata
+.DS_Store
