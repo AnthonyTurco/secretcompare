@@ -202,6 +202,10 @@ function load(data, example = false) {
       vaults(b).length - vaults(a).length ||
       b.members.length - a.members.length,
   );
+  groups.forEach((f, i) => {
+    if (Object.hasOwn(data.remediation || {}, f.label))
+      owners.set(i, data.remediation[f.label]);
+  });
   selected = groups[0];
   $("exposure").replaceChildren();
   $("groups").replaceChildren();
@@ -217,7 +221,7 @@ function load(data, example = false) {
     esc(
       sample
         ? "AWS Secrets Manager / Azure Key Vault"
-        : doc.meta.finished
+        : doc.meta.finished && !doc.meta.finished.startsWith("0001-")
           ? new Date(doc.meta.finished).toLocaleString()
           : "Imported report",
     ) +
@@ -239,14 +243,17 @@ function load(data, example = false) {
     );
   $("incomplete").hidden = !gaps;
   $("incomplete").innerHTML =
-    'Coverage incomplete. Resolve missing reads before treating this as a full inventory. <button id="seeGaps">View coverage →</button>';
+    (doc.meta.coverage_unknown
+      ? "CSV without coverage. Totals are unknown. Only affected vaults are shown. "
+      : "Coverage incomplete. Resolve missing reads before treating this as a full inventory. ") +
+    '<button id="seeGaps">View coverage →</button>';
   $("seeGaps").onclick = () => switchTab("coverage");
   const members = groups.flatMap((f) => f.members);
   const n = uniq(members.map((m) => m.vault_id + "|" + m.secret_name)).length;
   const metrics = [
     [
       "Secrets scanned",
-      doc.meta.secrets_scanned,
+      doc.meta.coverage_unknown ? null : doc.meta.secrets_scanned,
       plural(doc.coverage.length, "vault") + " in scope",
       "vault",
     ],
@@ -272,7 +279,7 @@ function load(data, example = false) {
         label +
         icon(ic) +
         '</div><div class="number">' +
-        num(value) +
+        (value === null ? "Unknown" : num(value)) +
         '</div><div class="sub">' +
         sub +
         "</div></div>",
@@ -644,7 +651,7 @@ function coverage() {
       vault(c),
       c.region,
       c.status,
-      c.scanned,
+      c.status === "unknown" ? "Unknown" : c.scanned,
       c.skipped,
       gapNotes(c),
     ]),
@@ -723,21 +730,20 @@ function planHTML(edit) {
     (groups
       .map((f, i) => {
         const o = owners.get(i) || {};
+        const statuses = [
+          "Open",
+          "In progress",
+          "Blocked",
+          "Resolved",
+          "Accepted risk",
+        ];
         const fields = edit
-          ? '<div class="row"><label>Owner<input data-i="' +
-            i +
-            '" data-name="owner" value="' +
-            esc(o.owner) +
-            '" placeholder="Assign owner"></label><label>Due date<input type="date" data-i="' +
-            i +
-            '" data-name="due" value="' +
-            esc(o.due) +
-            '"></label></div>'
-          : "<p>Owner: " +
-            esc(o.owner || "Unassigned") +
-            " · Due: " +
-            esc(o.due || "To schedule") +
-            "</p>";
+          ? `<div class="row">
+              <label>Owner<input data-i="${i}" data-name="owner" value="${esc(o.owner)}" placeholder="Assign owner"></label>
+              <label>Due date<input type="date" data-i="${i}" data-name="due" value="${esc(o.due)}"></label>
+              <label>Status<select data-i="${i}" data-name="status">${statuses.map((s) => "<option" + (s === o.status ? " selected" : "") + ">" + s + "</option>").join("")}</select></label>
+            </div><label>Comments<textarea rows="2" data-i="${i}" data-name="comments" placeholder="Add a note without secret values">${esc(o.comments)}</textarea></label>`
+          : `<p>Owner: ${esc(o.owner || "Unassigned")} · Due: ${esc(o.due || "To schedule")} · Status: ${esc(o.status || "Open")}</p><p>${esc(o.comments)}</p>`;
         return (
           '<div class="work"><h3><span class="tag ' +
           (priority(f) === 1 ? "hot" : "cool") +
@@ -812,7 +818,7 @@ function planDoc() {
     " · Generated " +
     esc(new Date().toISOString()) +
     "</p><p>" +
-    num(doc.meta.secrets_scanned) +
+    (doc.meta.coverage_unknown ? "Unknown" : num(doc.meta.secrets_scanned)) +
     " secrets scanned · " +
     plural(doc.coverage.length, "vault") +
     " · " +
@@ -831,27 +837,5 @@ $("export").onclick = () =>
     "text/html",
   );
 $("print").onclick = () => window.print();
-$("save").onclick = () =>
-  download(
-    "secretcompare.report.json",
-    JSON.stringify(doc, null, 2),
-    "application/json",
-  );
-$("import").onclick = () => $("file").click();
-$("file").onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    load(data);
-  } catch (err) {
-    notice(
-      err instanceof SyntaxError
-        ? "Choose a valid Secret Compare JSON report."
-        : err.message,
-    );
-  }
-  e.target.value = "";
-};
 window.matchMedia("(max-width:569px)").addEventListener("change", renderMap);
 load(demo(), true);

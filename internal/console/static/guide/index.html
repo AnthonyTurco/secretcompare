@@ -139,7 +139,8 @@
       <a href="#providers">Start</a><a href="#identity">Identity</a
       ><a href="#discovery">Discovery</a><a href="#scope">Scope</a
       ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
-      ><a href="#execution">Progress</a><a href="#results">Results</a>
+      ><a href="#execution">Progress</a><a href="#results">Results</a
+      ><a href="#reports">Reports</a>
     </nav>
     <main>
       <section id="providers">
@@ -394,13 +395,46 @@
         <p>
           <strong>Remediation.</strong> Assign owners and due dates. Download
           the HTML plan or print to PDF before leaving the page. The plan covers
-          the entire report, even if the dashboard is filtered. Save the JSON
-          report separately for future import.
+          the entire report, even if the dashboard is filtered. Choose Export
+          report to save your tracking work.
         </p>
         <aside>
           Coordinate replacement credentials with each owner, update consumers,
           retire the old value and rescan the same scope. Protect reports and
           plans because they identify sensitive names and locations.
+        </aside>
+      </section>
+      <section id="reports">
+        <header>Secret Compare <span>REFERENCE &nbsp; REPORTS</span></header>
+        <h1>Move a report between teams</h1>
+        <p>
+          Choose <strong>Export report</strong> to save all groups and
+          assignments, including those outside the current dashboard filter.
+        </p>
+        <img
+          src="exchange.png"
+          alt="Export report dialog with Excel, CSV, coverage and JSON downloads"
+        />
+        <p>
+          <strong>Excel.</strong> In the Remediation sheet, edit the owner, due
+          date (YYYY-MM-DD), status and comments. Keep group labels and other
+          sheets intact. Use plain values without formulas. The hidden Snapshot
+          sheet holds the original scan.
+        </p>
+        <p>
+          <strong>CSV.</strong> Download both the findings and coverage files.
+          Keep the CSV unchanged so the pair still matches. CSV alone shows
+          affected vaults with unknown coverage.
+        </p>
+        <p>
+          <strong>Import report.</strong> Select a Secret Compare workbook, full
+          JSON report or CSV and its coverage file together. Review the counts
+          and coverage before replacing the current report. The combined limit
+          is 32 MiB.
+        </p>
+        <aside>
+          Save any current edits first. Keep files private and never include
+          credentials in comments. Import does not contact AWS or Azure.
         </aside>
       </section>
     </main>

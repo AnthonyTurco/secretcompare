@@ -1136,3 +1136,49 @@ input[type="checkbox"] {
 #stage output:empty {
   display: none;
 }
+#exchange .wizardHead button {
+  margin-left: auto;
+  color: white;
+}
+#reportOptions > button {
+  width: 100%;
+  justify-content: flex-start;
+  background: #edf5ff;
+  color: #0043ce;
+  font-weight: 600;
+}
+#reportOptions > button:hover {
+  background: #d0e2ff;
+}
+#reportOptions p,
+#exchangeHint {
+  font-size: 14px;
+  color: var(--muted);
+}
+#reportOptions p {
+  margin: 6px 0 18px;
+}
+#sidecar {
+  padding: 0;
+  text-decoration: underline;
+}
+#exchangeError {
+  color: #a2191f;
+}
+#reportSummary {
+  margin: 0 0 18px;
+  overflow-wrap: anywhere;
+}
+.work textarea {
+  display: block;
+  font: inherit;
+  padding: 10px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #8d8d8d;
+  background: var(--lite);
+  resize: vertical;
+}
+.work .row {
+  margin-bottom: 12px;
+}

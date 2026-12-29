@@ -32,6 +32,9 @@ func TestConsoleScanBoundary(t *testing.T) {
 		return w
 	}
 	for _, bad := range []struct{ key, origin string }{{"", "http://" + host}, {"session", "https://unrelated.example"}} {
+		if post("/api/report?from=json&to=xlsx", bad.key, bad.origin, body).Code != 403 {
+			t.Fatal("untrusted report request")
+		}
 		if post("/api/scan", bad.key, bad.origin, body).Code != 403 {
 			t.Fatal("accepted untrusted scan")
 		}

@@ -6,6 +6,7 @@
     <title>Secret Compare · Local console</title>
     <link rel="stylesheet" href="/app.css" />
     <script src="/app.js" defer></script>
+    <script src="/exchange.js" defer></script>
     <script src="/wizard.js" defer></script>
   </head>
   <body>
@@ -34,7 +35,14 @@
         <span>Scans</span>
         <button id="configure" data-icon="scan">Scan configuration</button>
         <button id="import" data-icon="upload">Import report</button>
-        <input type="file" id="file" accept=".json" hidden />
+        <button id="formats" data-icon="download">Export report</button>
+        <input
+          type="file"
+          id="file"
+          accept=".json,.csv,.xlsx"
+          multiple
+          hidden
+        />
       </nav>
     </header>
     <main>
@@ -126,6 +134,46 @@
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
+    <dialog id="exchange" aria-labelledby="exchangeTitle">
+      <div class="wizardHead">
+        <strong id="exchangeTitle">Export report</strong>
+        <button
+          type="button"
+          id="closeExchange"
+          aria-label="Close report dialog"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="formbody">
+        <p id="reportSummary"></p>
+        <div id="reportOptions">
+          <button id="xlsx" data-icon="tasks">Excel workbook (.xlsx)</button>
+          <p>
+            Six worksheets with editable remediation assignments, dates,
+            statuses and comments.
+          </p>
+          <button id="csv" data-icon="graph">CSV findings (.csv)</button>
+          <p>
+            One row per affected secret in each group. Also
+            <button id="sidecar" class="link">download coverage (.json)</button>
+            and select both files together on import.
+          </p>
+          <button id="json" data-icon="download">Full JSON report</button>
+          <p>Complete scan data and remediation tracking in one file.</p>
+        </div>
+        <p id="replaceHint" hidden>
+          Import replaces the current report and unsaved remediation edits.
+        </p>
+        <p id="exchangeError" role="alert" hidden></p>
+      </div>
+      <div class="formfoot">
+        <span id="exchangeHint"
+          >Sensitive inventory · Keep downloads private</span
+        >
+        <button id="confirmReport" class="solid" hidden>Import report</button>
+      </div>
+    </dialog>
     <dialog id="setup" aria-labelledby="wizardTitle">
       <form id="scope" autocomplete="off" novalidate>
         <div class="wizardHead">
