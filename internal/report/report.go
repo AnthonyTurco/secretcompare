@@ -1,0 +1,268 @@
+// Package report renders findings and coverage.
+//
+// Nothing here ever sees a secret value. Every renderer works from digests,
+// names, lengths and timestamps only, so no output path can leak plaintext.
+package report
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/anthonyturco/secretcompare/internal/engine"
+	"github.com/anthonyturco/secretcompare/internal/readonly"
+	"github.com/anthonyturco/secretcompare/internal/scan"
+)
+
+// Version is the tool version, stamped into every report.
+const Version = "0.1.0"
+
+// Meta is the run summary.
+type Meta struct {
+	Tool             string         `json:"tool"`
+	Version          string         `json:"version"`
+	RunID            string         `json:"run_id"`
+	Started          time.Time      `json:"started"`
+	Finished         time.Time      `json:"finished"`
+	Duration         string         `json:"duration"`
+	Accounts         int            `json:"accounts"`
+	Vaults           int            `json:"vaults"`
+	SecretsScanned   int            `json:"secrets_scanned"`
+	SecretsSkipped   int            `json:"secrets_skipped"`
+	Suppressed       int            `json:"suppressed_low_entropy"`
+	BucketsTotal     int            `json:"buckets_total"`
+	Findings         int            `json:"findings"`
+	ByClassification map[string]int `json:"by_classification,omitempty"`
+	Incomplete       bool           `json:"incomplete"`
+}
+
+// Document is the full machine-readable result.
+type Document struct {
+	Meta     Meta               `json:"meta"`
+	Findings []engine.Bucket    `json:"findings"`
+	Coverage []scan.VaultResult `json:"coverage"`
+	ReadOnly []readonly.Result  `json:"read_only,omitempty"`
+}
+
+// Build assembles a document from the run's parts.
+func Build(runID string, started, finished time.Time, findings []engine.Bucket, coverage []scan.VaultResult, ro []readonly.Result, suppressed, bucketsTotal int) Document {
+	doc := Document{
+		Findings: findings,
+		Coverage: coverage,
+		ReadOnly: ro,
+	}
+	meta := Meta{
+		Tool:             "secretcompare",
+		Version:          Version,
+		RunID:            runID,
+		Started:          started,
+		Finished:         finished,
+		Duration:         finished.Sub(started).Round(time.Millisecond).String(),
+		Vaults:           len(coverage),
+		BucketsTotal:     bucketsTotal,
+		Suppressed:       suppressed,
+		Findings:         len(findings),
+		ByClassification: map[string]int{},
+	}
+	accounts := map[string]struct{}{}
+	for _, c := range coverage {
+		accounts[c.AccountID] = struct{}{}
+		meta.SecretsScanned += c.Scanned
+		meta.SecretsSkipped += c.Skipped
+		if c.Status != "ok" || c.Truncated {
+			meta.Incomplete = true
+		}
+	}
+	for _, f := range findings {
+		meta.ByClassification[string(f.Classification)]++
+	}
+	meta.Accounts = len(accounts)
+	doc.Meta = meta
+	return doc
+}
+
+// Write renders the document in the named format.
+func Write(w io.Writer, doc Document, format string) error {
+	switch format {
+	case "json":
+		return WriteJSON(w, doc)
+	case "csv":
+		return WriteCSV(w, doc)
+	default:
+		return WriteTable(w, doc)
+	}
+}
+
+// WriteJSON emits the full document, indented for humans reading it in a ticket.
+func WriteJSON(w io.Writer, doc Document) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(doc)
+}
+
+// WriteCSV emits one row per member, so it pivots cleanly in a spreadsheet.
+func WriteCSV(w io.Writer, doc Document) error {
+	cw := csv.NewWriter(w)
+	defer cw.Flush()
+	if err := cw.Write([]string{
+		"classification", "bucket", "verified", "account_id", "vault_id",
+		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
+	}); err != nil {
+		return err
+	}
+	for _, f := range doc.Findings {
+		for _, m := range f.Members {
+			if err := cw.Write([]string{
+				string(f.Classification),
+				f.Label,
+				strconv.FormatBool(f.Verified),
+				m.AccountID,
+				m.VaultID,
+				m.SecretName,
+				m.VersionStage,
+				strconv.Itoa(m.Length),
+				fmt.Sprintf("%.2f", m.Entropy),
+				date(m.LastChanged),
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return cw.Error()
+}
+
+// WriteTable is the human view: findings first, coverage second.
+func WriteTable(w io.Writer, doc Document) error {
+	m := doc.Meta
+	fmt.Fprintf(w, "Secret Compare %s   run %s\n", m.Version, m.RunID)
+	fmt.Fprintf(w, "Started %s   Duration %s\n",
+		m.Started.Format(time.RFC3339), m.Duration)
+	fmt.Fprintf(w, "Accounts %d   Vaults %d   Secrets scanned %s   skipped %s   suppressed %d\n\n",
+		m.Accounts, m.Vaults, num(m.SecretsScanned), num(m.SecretsSkipped), m.Suppressed)
+
+	if len(doc.Findings) == 0 {
+		fmt.Fprintln(w, "No findings: no two secrets share a value under the current filters.")
+	} else {
+		fmt.Fprintf(w, "FINDINGS (%d)\n", len(doc.Findings))
+		if len(m.ByClassification) > 0 {
+			var parts []string
+			for _, name := range []string{"cross-account", "cross-region", "same-vault"} {
+				if n := m.ByClassification[name]; n > 0 {
+					parts = append(parts, fmt.Sprintf("%s %d", name, n))
+				}
+			}
+			fmt.Fprintf(w, "  %s\n", strings.Join(parts, "   "))
+		}
+		fmt.Fprintln(w)
+
+		for _, f := range doc.Findings {
+			verified := ""
+			if f.Verified {
+				verified = "  verified"
+			}
+			fmt.Fprintf(w, "  %-14s %-6s %d members%s\n",
+				f.Classification, f.Label, len(f.Members), verified)
+
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
+			for _, mem := range f.Members {
+				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
+					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
+			}
+			tw.Flush()
+			fmt.Fprintln(w)
+		}
+	}
+
+	fmt.Fprintln(w, "COVERAGE")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
+	for _, c := range doc.Coverage {
+		notes := c.Reason
+		if c.Truncated {
+			notes = strings.TrimSpace("truncated; " + notes)
+		}
+		if len(c.SkipReasons) > 0 {
+			notes = strings.TrimSpace(notes + " " + formatReasons(c.SkipReasons))
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+			c.AccountID, c.VaultID, c.Status, c.Scanned, c.Skipped, c.Duration, truncate(notes, 110))
+	}
+	tw.Flush()
+
+	if m.Incomplete {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "COVERAGE INCOMPLETE: some vaults were skipped, errored or truncated. Run again before treating this as complete.")
+	}
+
+	if len(doc.ReadOnly) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "READ-ONLY VERIFICATION")
+		rtw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(rtw, "  ACCOUNT\tVERDICT\tDETAIL")
+		for _, r := range doc.ReadOnly {
+			verdict := "FAIL"
+			detail := strings.Join(r.Allowed, ", ")
+			if !r.Checked {
+				verdict = "UNVERIFIED"
+				detail = r.Note
+			} else if len(r.Allowed) == 0 {
+				verdict = "PASS"
+				detail = "all mutating actions denied"
+			}
+			fmt.Fprintf(rtw, "  %s\t%s\t%s\n", r.AccountID, verdict, detail)
+		}
+		rtw.Flush()
+	}
+	return nil
+}
+
+func formatReasons(reasons map[string]int) string {
+	keys := make([]string, 0, len(reasons))
+	for k := range reasons {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, reasons[k]))
+	}
+	return strings.Join(parts, " ")
+}
+
+func date(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+// truncate shortens a note for the table view. The untruncated value stays in
+// the JSON report, so no information is lost, only de-cluttered.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n-1] + "…"
+}
+
+func num(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var out []byte
+	for i, c := range []byte(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, c)
+	}
+	return string(out)
+}

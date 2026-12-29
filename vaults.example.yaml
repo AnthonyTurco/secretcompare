@@ -1,0 +1,78 @@
+# Secret Compare — account nomination
+#
+# Everything here is non-secret except external_id, which must come from the
+# environment or a secret store in real deployments:
+#
+#   external_id: "${SECRETCOMPARE_EXTERNAL_ID}"   # not expanded by the tool
+#
+# Keep this file in the repository; keep the external ID out of it.
+
+run:
+  # Scanned when an account does not override them.
+  regions:
+    - us-east-1
+    - us-west-2
+  # Global ceiling on secrets read in one run. 0 disables.
+  max_secrets: 200000
+  # Per-vault ceiling, so one large account cannot consume the whole budget.
+  max_secrets_per_vault: 20000
+  # Vaults scanned in parallel. Quotas are per account/region, so this is cheap.
+  vaults_in_flight: 8
+  # Concurrent requests inside a single vault: raise with care, back off on 429.
+  requests_per_vault: 8
+  version_stage: AWSCURRENT
+
+identity:
+  # Empty uses the default credential chain (SSO, instance profile, CI role).
+  profile: ""
+  # Prepended to the run ID in the STS session name, so AssumeRole events are
+  # attributable in each account's CloudTrail.
+  session_prefix: secretcompare
+  role_duration: 1h
+
+mfa:
+  # The MFA device belongs to the BASE identity's account, not the target.
+  # serial: "arn:aws:iam::111122223333:mfa/scanner"
+  #
+  # auto | command | env | prompt
+  mode: auto
+  # A command that prints a current TOTP code on stdout. Preferred for
+  # unattended runs, since prompting per account does not scale.
+  # command: "op item get \"AWS MFA\" --otp"
+  # command: "oathtool --totp -b JBSWY3DPEHPK3PXP"
+  # Alternatively, read the code from an environment variable.
+  # env: SECRETCOMPARE_MFA_CODE
+
+discovery:
+  # explicit | organization
+  mode: explicit
+  # Used only in organization mode:
+  # role_arn_template: "arn:aws:iam::{{account_id}}:role/SecretCompareRead"
+  # external_id: "replace-me"
+  # include_account_ids: ["111122223333"]
+  # exclude_account_ids: ["999988887777"]
+
+accounts:
+  - account_id: "111122223333"
+    role_arn: "arn:aws:iam::111122223333:role/SecretCompareRead"
+    external_id: "replace-me"
+    regions:
+      - us-east-1
+    # Optional name filters. exclude always wins over include.
+    # include_prefixes: ["prod/"]
+    # exclude_prefixes: ["sandbox/"]
+
+  - account_id: "444455556666"
+    role_arn: "arn:aws:iam::444455556666:role/SecretCompareRead"
+    external_id: "replace-me"
+    # Different base identity for this account, e.g. a separate SSO session or
+    # a different runner role. Falls back to identity.profile when omitted.
+    # profile: "staging-sso"
+    # Per-account MFA override; "none" disables it for roles that do not need it.
+    # mfa_serial: "arn:aws:iam::111122223333:mfa/scanner"
+    # An account with no regions inherits run.regions.
+
+  - account_id: "999988887777"
+    role_arn: "arn:aws:iam::999988887777:role/SecretCompareRead"
+    # Parked without deleting the entry.
+    enabled: false

@@ -1,0 +1,285 @@
+# Secret Compare
+
+Finds secret values that are duplicated across AWS accounts and regions.
+
+Secret **names** are irrelevant to the comparison; only the **value** matters. The
+tool reads every secret in every nominated account, hashes each value in memory,
+and reports every value that appears in more than one place — naming the secret
+and the vault for each location.
+
+This is a read-only tool. It cannot write, rotate, tag or delete anything.
+
+```
+FINDINGS (2)
+  cross-account 1   cross-region 1
+
+  cross-account  H1     3 members
+    ACCOUNT       VAULT                       SECRET               STAGE       BYTES  LAST CHANGED
+    111122223333  aws:111122223333:us-east-1  prod/rds/master      AWSCURRENT  30     2026-12-01
+    444455556666  aws:444455556666:eu-west-1  staging/db/password  AWSCURRENT  30     2026-11-14
+    444455556666  aws:444455556666:eu-west-1  staging/legacy/db    AWSCURRENT  30     2025-03-02
+```
+
+## How it stays safe
+
+**Nothing is stored.** Values are hashed the moment they are fetched, and the
+plaintext is dropped immediately. The table that survives contains only digests,
+secret names, lengths and timestamps.
+
+**The table is useless if it leaks.** Digests are HMAC-SHA-256 under a 256-bit key
+generated fresh for each run and never written anywhere. A dumped table cannot be
+attacked with a dictionary or rainbow table.
+
+**No secret value can reach the output.** No renderer has access to a value; the
+report types contain only names, digests, lengths and timestamps.
+
+**Read-only twice over.** No mutating AWS API is linked into the binary, so no
+code path can call one. Separately, `--assert-read-only` asks IAM, per account,
+whether any mutating action is permitted to the role actually being used.
+
+## Vault model
+
+AWS Secrets Manager has no concept of a vault: there is one store per account per
+region. Here a **vault** is `account × region`, identified as
+`aws:<account_id>:<region>`. Two secrets in the same account but different regions
+are in different vaults, and matching values there are still a finding.
+
+## Install
+
+Prebuilt static binaries are in `dist/`:
+
+| File | Platform |
+|---|---|
+| `secretcompare-linux-amd64` | Linux x86-64 |
+| `secretcompare-linux-arm64` | Linux arm64 (Graviton) |
+| `secretcompare-darwin-arm64` | macOS Apple silicon |
+
+They are statically linked and need no libc. They do need CA certificates from
+the host to reach AWS over TLS: use an image with `ca-certificates`, not `scratch`.
+
+Build from source (Go 1.25 or newer):
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o secretcompare ./cmd/secretcompare
+```
+
+## Setup
+
+### 1. Create the role in each account
+
+Trust policy (see `policy/trust-policy.json`), allowing only the scanning identity
+and requiring an external ID:
+
+```json
+{
+  "Effect": "Allow",
+  "Principal": { "AWS": "arn:aws:iam::000000000000:role/SecretCompareRunner" },
+  "Action": "sts:AssumeRole",
+  "Condition": { "StringEquals": { "sts:ExternalId": "your-external-id" } }
+}
+```
+
+Permissions (see `policy/secrets-read-only.json`): list and read only, plus an
+explicit `Deny` on every mutating action as a second line of defence.
+
+### 2. Nominate the accounts
+
+```sh
+cp vaults.example.yaml vaults.yaml
+```
+
+Each account lists its role and the regions to scan. `discovery.mode:
+organization` replaces the hand-maintained list with `organizations:ListAccounts`,
+for when accounts are created more often than the file is edited.
+
+## Roles per account
+
+Every account carries its own role, external ID and optional base profile. There
+is no single global role:
+
+```yaml
+accounts:
+  - account_id: "111122223333"
+    role_arn:   "arn:aws:iam::111122223333:role/SecretCompareRead"
+    external_id: "id-for-prod"
+    regions:    [us-east-1]
+
+  - account_id: "444455556666"
+    role_arn:   "arn:aws:iam::444455556666:role/ReadOnlyAuditor"
+    external_id: "id-for-staging"
+    profile:    "staging-sso"      # different base identity
+```
+
+Sessions are cached per `(profile, role, external ID, duration)`. Two regions of
+the same account reuse one session; two accounts with different roles never share
+one. Accounts with no `role_arn` use the base identity directly, which is what you
+want when the tool already runs inside the account it is scanning.
+
+## MFA
+
+Roles whose trust policy requires MFA are supported. The device belongs to the
+**base identity's** account, not the target account:
+
+```yaml
+mfa:
+  serial: "arn:aws:iam::111122223333:mfa/scanner"
+  mode: auto                      # auto | command | env | prompt
+  command: 'op item get "AWS MFA" --otp'
+```
+
+The code is passed to `sts:AssumeRole` as `SerialNumber` + `TokenCode`, which
+satisfies a trust policy conditioned on `aws:MultiFactorAuthPresent`.
+
+Four sources:
+
+| Mode | Use |
+|---|---|
+| `command` | Preferred for unattended runs. Prints a TOTP code on stdout. |
+| `env` | Code supplied in an environment variable, for CI secrets injection. |
+| `prompt` | Reads a code from the terminal. Fine for a handful of accounts. |
+| `auto` | Command, then env, then prompt, in that order. |
+
+**A fresh code is fetched for every actual assume.** The SDK's `stscreds` helper
+captures its options once at construction, which would freeze a TOTP code at
+startup and send a stale one on every refresh, so this tool calls `AssumeRole`
+directly instead. Prompted codes are cached for 20 seconds so a multi-account run
+does not ask once per account.
+
+Per-account overrides work in both directions:
+
+```yaml
+accounts:
+  - account_id: "111122223333"
+    mfa_serial: "arn:aws:iam::111122223333:mfa/scanner"
+  - account_id: "444455556666"
+    mfa_serial: "none"            # this role does not need MFA
+```
+
+If a serial is configured but no source is available and stdin is not a terminal,
+the run fails immediately with a clear message rather than blocking forever. SSO
+base identities handle MFA in the SSO login itself and need none of this.
+
+**Chained sessions are capped at one hour.** In CI the base identity is usually
+itself an assumed role (`oidc → runner → target`). AWS rejects role-chained
+sessions longer than an hour, so `role_duration` above `1h` is silently clamped to
+`1h` whenever the base credentials are temporary. Static base credentials keep the
+configured duration.
+
+### 3. Run
+
+```sh
+./secretcompare --config vaults.yaml --assert-read-only --min-entropy 3
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Ran, found nothing |
+| `1` | Ran, found duplicates (use this to gate CI) |
+| `2` | Error, or coverage incomplete under `--fail-on-incomplete` |
+
+A run in which **every** vault failed exits `2`, so total failure never looks like
+a clean result.
+
+## Output
+
+`--format table` (default), `json`, or `csv`. `--out FILE` writes to a file created
+`0600` instead of stdout.
+
+The JSON report is the one to consume programmatically:
+
+```json
+{
+  "meta": { "accounts": 4, "vaults": 12, "secrets_scanned": 4812, "incomplete": false },
+  "findings": [
+    {
+      "label": "H1",
+      "classification": "cross-account",
+      "digest": "c9ac878b8183",
+      "members": [
+        { "vault_id": "aws:111122223333:us-east-1", "secret_name": "prod/rds/master", "length_bytes": 30 }
+      ]
+    }
+  ],
+  "coverage": [ { "vault_id": "aws:111122223333:us-east-1", "status": "ok", "scanned": 412 } ]
+}
+```
+
+## Classifications
+
+| Class | Meaning |
+|---|---|
+| `cross-account` | Members span two or more accounts. Highest severity: one credential across a security boundary. |
+| `cross-region` | Members span regions within one account. |
+| `same-vault` | All members in one vault under different names: aliases, or drift. |
+
+A bucket takes the widest classification of its members. `--only` filters the
+output; it never changes what is scanned.
+
+## Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config` | `vaults.yaml` | Account nomination file |
+| `--format` | `table` | `table`, `json` or `csv` |
+| `--out` | stdout | Write the report to a file, mode `0600` |
+| `--only` | all | Show one classification only |
+| `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
+| `--min-length` | `0` | Suppress findings shorter than this |
+| `--normalize` | off | Trim trailing newlines, canonicalise JSON |
+| `--stable-ids` | off | Unkeyed digests, trackable across runs (leaks to dictionary attack) |
+| `--verify` | off | Re-read matches and byte-compare, proving them |
+| `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
+| `--fail-on-incomplete` | off | Exit `2` if any vault was skipped or truncated |
+| `--max-secrets` | config | Global cap |
+| `--max-secrets-per-vault` | config | Per-vault cap |
+| `--all-regions` | off | Scan every known region |
+| `--concurrency` | `8` | Vaults scanned in parallel |
+| `--requests-per-vault` | `8` | Concurrent requests inside one vault |
+| `--version-stage` | `AWSCURRENT` | Which version to read |
+| `--profile` | default chain | Base identity profile |
+| `--mfa-serial` | config | MFA device ARN; overrides `mfa.serial` |
+| `--debug` | off | Per-vault skip detail on stderr |
+
+## Known limits
+
+- **Exhaustive by default.** Every secret in every nominated region is read. On a
+  large organisation that is a lot of API calls and a lot of CloudTrail volume.
+  Set `--max-secrets` before the first production run.
+- **`--stable-ids` weakens the guarantee.** It exists for cross-run tracking, but a
+  public digest of a low-entropy secret can be reversed with a dictionary.
+- **The region list is static.** `--all-regions` uses a compiled list rather than
+  `ec2:DescribeRegions`, so the tool needs no extra permission. Update
+  `internal/config/config.go` when AWS launches a region.
+- **Report files are sensitive.** Secret names, account IDs and the map of which
+  credential is shared where is a target list. Do not attach reports to tickets.
+- **One scan at a time.** No streaming or incremental mode; the table is built in
+  memory for the whole run.
+
+## Layout
+
+```
+cmd/secretcompare        CLI
+cmd/secretcompare-demo   fake-data demo, for inspecting output without AWS
+internal/config          vaults.yaml, account and region expansion
+internal/discovery       organizations:ListAccounts
+internal/identity        base identity, per-account AssumeRole
+internal/provider        backend interface
+internal/provider/aws    Secrets Manager implementation
+internal/provider/fake   in-memory provider for tests
+internal/mfa             MFA token sources: command, env, prompt
+internal/hasher          ephemeral key, HMAC, entropy, normalisation
+internal/engine          shared digest table, classification
+internal/scan            per-vault scheduling, verification pass
+internal/report          table, JSON, CSV, coverage
+internal/readonly        per-account IAM policy simulation
+policy/                  IAM policy and trust policy
+```
+
+To see output without any AWS account:
+
+```sh
+go run ./cmd/secretcompare-demo
+go run ./cmd/secretcompare-demo json
+```

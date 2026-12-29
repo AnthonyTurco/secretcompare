@@ -1,0 +1,11 @@
+# Real credentials and external IDs never belong in the repo.
+vaults.yaml
+*.local.yaml
+
+# Reports list secret names and account topology; treat as sensitive.
+*.report.json
+*.report.csv
+
+# Build output. Binaries are attached to GitHub releases, not committed.
+/dist/
+/secretcompare
