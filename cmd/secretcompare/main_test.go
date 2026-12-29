@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/anthonyturco/secretcompare/internal/report"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/anthonyturco/secretcompare/internal/config"
+	"github.com/anthonyturco/secretcompare/internal/report"
 )
 
 func TestCLIWithScriptedAWS(t *testing.T) {
@@ -20,7 +22,7 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 		name string
 		want int
 	}{
-		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2},
+		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2}, {"reread", 2}, {"optin", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -29,6 +31,10 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 				target := r.Header.Get("X-Amz-Target")
 				switch {
 				case target == "":
+					if tc.name == "optin" && strings.Contains(r.Header.Get("Authorization"), "/af-south-1/") {
+						w.WriteHeader(403)
+						return
+					}
 					account := "111122223333"
 					if tc.name == "wrong" {
 						account = "444455556666"
@@ -55,6 +61,10 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.MaxResults != nil {
 						t.Error("bad batch request")
 					}
+					if tc.name == "reread" && len(in.SecretIdList) == 1 {
+						fmt.Fprint(w, "{}")
+						return
+					}
 					if tc.name == "denied" {
 						fmt.Fprint(w, `{"Errors":[{"SecretId":"a","ErrorCode":"AccessDeniedException"},{"SecretId":"b","ErrorCode":"AccessDeniedException"}]}`)
 						return
@@ -66,8 +76,8 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 					var values []map[string]string
 					for _, name := range in.SecretIdList {
 						v := "PRIVATE_MARKER"
-						if tc.name == "single" {
-							v += name
+						if tc.name == "single" || tc.name == "optin" {
+							v += name + strings.Split(r.Header.Get("Authorization"), "/")[2]
 						}
 						values = append(values, map[string]string{"Name": name, "SecretString": v})
 					}
@@ -92,6 +102,11 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.name == "optin" {
+				if err := os.WriteFile(cfg, []byte("run:\n  regions: [af-south-1, us-east-1]\naccounts:\n  - account_id: '111122223333'\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			got := run([]string{"--config", cfg, "--format", "json", "--out", out, "--verify", "--fail-on-incomplete", "--debug"})
 			data, err := os.ReadFile(out)
 			if err != nil {
@@ -106,6 +121,12 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 			}
 			if got != tc.want || len(doc.Coverage) == 0 || doc.Meta.Incomplete != (tc.want == 2) {
 				t.Fatalf("exit %d, coverage %+v", got, doc.Coverage)
+			}
+			if tc.name == "reread" && (doc.Coverage[0].VerificationFailures != 2 || doc.Coverage[0].VerificationReads != 2) {
+				t.Fatal("missing verification failures")
+			}
+			if tc.name == "optin" && lists.Load() != 2 {
+				t.Fatal("a regional probe blocked the account")
 			}
 			if tc.name == "wrong" && lists.Load() != 0 {
 				t.Fatal("listed wrong account")
@@ -136,5 +157,15 @@ func TestPrivateReport(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatal("unsafe output")
 		}
+	}
+}
+
+func TestRejectMultiDocumentConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scope.yaml")
+	if err := os.WriteFile(path, []byte("accounts: []\n---\naccounts: []\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(path); err == nil {
+		t.Fatal("second scope silently discarded")
 	}
 }

@@ -39,20 +39,21 @@ type Options struct {
 
 // VaultResult is the coverage record for one vault.
 type VaultResult struct {
-	RegionFallback    bool           `json:"region_fallback,omitempty"`
-	Eligible          int            `json:"eligible"`
-	Attempted         int            `json:"attempted"`
-	Capped            int            `json:"capped"`
-	Metrics           map[string]int `json:"metrics,omitempty"`
-	VerificationReads int            `json:"verification_reads,omitempty"`
-	VaultID           string         `json:"vault_id"`
-	AccountID         string         `json:"account_id"`
-	Region            string         `json:"region"`
-	Status            string         `json:"status"`
-	Reason            string         `json:"reason,omitempty"`
-	Scanned           int            `json:"scanned"`
-	Skipped           int            `json:"skipped"`
-	SkipReasons       map[string]int `json:"skip_reasons,omitempty"`
+	RegionFallback       bool           `json:"region_fallback,omitempty"`
+	Eligible             int            `json:"eligible"`
+	Attempted            int            `json:"attempted"`
+	Capped               int            `json:"capped"`
+	Metrics              map[string]int `json:"metrics,omitempty"`
+	VerificationFailures int            `json:"verification_failures,omitempty"`
+	VerificationReads    int            `json:"verification_reads,omitempty"`
+	VaultID              string         `json:"vault_id"`
+	AccountID            string         `json:"account_id"`
+	Region               string         `json:"region"`
+	Status               string         `json:"status"`
+	Reason               string         `json:"reason,omitempty"`
+	Scanned              int            `json:"scanned"`
+	Skipped              int            `json:"skipped"`
+	SkipReasons          map[string]int `json:"skip_reasons,omitempty"`
 	// Truncated is set when not every secret in the vault was compared.
 	Truncated bool   `json:"truncated,omitempty"`
 	Note      string `json:"note,omitempty"`
@@ -68,15 +69,15 @@ func Run(ctx context.Context, targets []Target, eng *engine.Engine, h *hasher.Ha
 		opt.VaultsInFlight = 8
 	}
 	results := make([]VaultResult, len(targets))
-	sem := make(chan struct{}, opt.VaultsInFlight)
+	sem := make(chan struct{}, min(len(targets), opt.VaultsInFlight))
 	budget := newBudget(opt.MaxSecrets)
 
 	var wg sync.WaitGroup
 	for i, t := range targets {
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(i int, t Target) {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
 			results[i] = scanVault(ctx, t, eng, h, opt, budget)
 		}(i, t)
@@ -168,7 +169,7 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 	if workers <= 0 {
 		workers = 8
 	}
-	sem := make(chan struct{}, workers)
+	sem := make(chan struct{}, min(workers, len(refs)))
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -193,10 +194,10 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 			chunk = chunk[:granted]
 		}
 
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(chunk []provider.SecretRef) {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
 
 			values, skips, err := t.Prov.Fetch(ctx, t.Vault, chunk)
@@ -266,6 +267,12 @@ func comparisonBytes(v []byte, normalize bool) []byte {
 	return v
 }
 
+// VerifyOptions keeps second-pass coverage independent of output filtering.
+type VerifyOptions struct {
+	Normalize bool
+	Coverage  []VaultResult
+}
+
 // Verify re-reads every member of each finding and splits buckets into groups of
 // byte-identical values, converting a probabilistic match into a proven one.
 //
@@ -279,7 +286,11 @@ func comparisonBytes(v []byte, normalize bool) []byte {
 //     finding is kept unverified rather than disappearing.
 //
 // This is a second read pass across the affected accounts; it is opt-in.
-func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, normalize bool) []engine.Bucket {
+func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, opt VerifyOptions) []engine.Bucket {
+	coverage := make(map[string]*VaultResult, len(opt.Coverage))
+	for i := range opt.Coverage {
+		coverage[opt.Coverage[i].VaultID] = &opt.Coverage[i]
+	}
 	var out []engine.Bucket
 	for _, b := range findings {
 		type group struct {
@@ -291,12 +302,19 @@ func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Ta
 		byDigest := map[hasher.Digest][]*group{}
 		unverified := 0
 		for _, m := range b.Members {
+			c := coverage[m.VaultID]
+			if c != nil {
+				c.VerificationReads++
+			}
 			raw, ok := refetch(ctx, targets, m)
 			if !ok {
 				unverified++
+				if c != nil {
+					c.VerificationFailures++
+				}
 				continue
 			}
-			val := comparisonBytes(raw, normalize)
+			val := comparisonBytes(raw, opt.Normalize)
 			if len(val) == 0 {
 				continue
 			}
@@ -377,8 +395,8 @@ func refetch(ctx context.Context, targets map[string]Target, m engine.Location) 
 		Region:    t.Vault.Region,
 		Name:      m.SecretName,
 	}
-	values, _, err := t.Prov.Fetch(ctx, t.Vault, []provider.SecretRef{ref})
-	if err != nil || len(values) == 0 {
+	values, skips, err := t.Prov.Fetch(ctx, t.Vault, []provider.SecretRef{ref})
+	if err != nil || len(values) != 1 || len(skips) != 0 || values[0].Ref.Name != m.SecretName {
 		return nil, false
 	}
 	return values[0].Value, true

@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"unicode/utf8"
 )
 
 // DigestSize is the size of a value digest in bytes.
@@ -115,19 +116,66 @@ func TrimTrailingNewline(v []byte) []byte {
 //
 // Returns false when the payload is not JSON; callers then fall back to bytes.
 func CanonicalJSON(v []byte) ([]byte, bool) {
-	if !json.Valid(v) {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(v))
-	dec.UseNumber()
-	var any interface{}
-	if err := dec.Decode(&any); err != nil {
+	value, ok := decodeJSON(v)
+	if !ok {
 		return nil, false
 	}
 	// encoding/json sorts map keys on marshal, which is the canonical form we want.
-	out, err := json.Marshal(any)
+	out, err := json.Marshal(value)
 	if err != nil {
 		return nil, false
 	}
 	return out, true
+}
+
+// decodeJSON rejects lossy decoding. A duplicate key must never silently
+// discard an earlier credential, even when its spelling uses JSON escapes.
+func decodeJSON(v []byte) (any, bool) {
+	if !utf8.Valid(v) || !json.Valid(v) {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(v))
+	dec.UseNumber()
+	return readJSON(dec)
+}
+
+func readJSON(dec *json.Decoder) (any, bool) {
+	token, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	switch token {
+	case json.Delim('{'):
+		obj := make(map[string]any)
+		for dec.More() {
+			key, err := dec.Token()
+			name, ok := key.(string)
+			if !ok || err != nil {
+				return nil, false
+			}
+			if _, exists := obj[name]; exists {
+				return nil, false
+			}
+			value, ok := readJSON(dec)
+			if !ok {
+				return nil, false
+			}
+			obj[name] = value
+		}
+		end, err := dec.Token()
+		return obj, err == nil && end == json.Delim('}')
+	case json.Delim('['):
+		items := []any{}
+		for dec.More() {
+			value, ok := readJSON(dec)
+			if !ok {
+				return nil, false
+			}
+			items = append(items, value)
+		}
+		end, err := dec.Token()
+		return items, err == nil && end == json.Delim(']')
+	default:
+		return token, true
+	}
 }

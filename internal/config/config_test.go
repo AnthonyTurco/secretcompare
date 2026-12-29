@@ -219,3 +219,16 @@ func TestDiscoveryMFAAndRoleBoundaries(t *testing.T) {
 		t.Fatal("conflict silently ignored")
 	}
 }
+
+func TestRejectUnsafeScope(t *testing.T) {
+	c := baseConfig()
+	c.Run.MaxSecrets = -2
+	if c.applyDefaults() == nil {
+		t.Error("negative limit scanned without a cap")
+	}
+	c = baseConfig()
+	c.Run.Regions = []string{"", "us-east-1"}
+	if _, err := c.ExpandVaults(); err == nil {
+		t.Error("blank region aliases the ambient region")
+	}
+}

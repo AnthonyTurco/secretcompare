@@ -29,6 +29,10 @@ func accounts(ctx context.Context, client organizations.ListAccountsAPIClient, t
 
 	inc := set(include)
 	exc := set(exclude)
+	missing := set(include)
+	for id := range exc {
+		delete(missing, id)
+	}
 
 	var out []config.Account
 	p := organizations.NewListAccountsPaginator(client, &organizations.ListAccountsInput{})
@@ -45,6 +49,10 @@ func accounts(ctx context.Context, client organizations.ListAccountsAPIClient, t
 			tokens[tok] = true
 		}
 		for _, a := range page.Accounts {
+			if a.State == "" || aws.ToString(a.Id) == "" {
+				return nil, fmt.Errorf("Organizations returned an account without ID or state")
+			}
+			delete(missing, aws.ToString(a.Id))
 			if a.State != orgtypes.AccountStateActive {
 				continue
 			}
@@ -64,6 +72,9 @@ func accounts(ctx context.Context, client organizations.ListAccountsAPIClient, t
 				Regions:    regions,
 			})
 		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("Organizations did not return %d explicitly requested account(s)", len(missing))
 	}
 	return out, nil
 }

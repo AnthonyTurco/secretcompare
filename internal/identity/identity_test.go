@@ -634,3 +634,24 @@ func TestMFARetryAtWindowBoundary(t *testing.T) {
 		t.Fatalf("wait %v", got)
 	}
 }
+
+func TestProfileCacheBoundaries(t *testing.T) {
+	m := New("primary", "test", "id", time.Hour, nil)
+	calls := map[string]int{}
+	m.baseFor = func(_ context.Context, name string) (aws.Config, error) {
+		calls[name]++
+		return aws.Config{Region: "eu-west-1"}, nil
+	}
+	if _, err := m.Base(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"", "primary", "secondary", "secondary"} {
+		cfg, err := m.For(context.Background(), Request{Profile: profile})
+		if err != nil || cfg.Region != "eu-west-1" {
+			t.Fatal(cfg.Region, err)
+		}
+	}
+	if len(calls) != 2 || calls["primary"] != 1 || calls["secondary"] != 1 {
+		t.Fatal(calls)
+	}
+}
