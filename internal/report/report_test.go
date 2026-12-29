@@ -29,11 +29,11 @@ func TestCSVColumnsLineUp(t *testing.T) {
 		t.Fatalf("lines = %d, want header + 2 rows", len(lines))
 	}
 	header := strings.Split(lines[0], ",")
-	if len(header) != 11 || header[len(header)-1] != "unverified_members" {
+	if len(header) != 12 || header[6] != "field" || header[len(header)-1] != "unverified_members" {
 		t.Fatalf("header = %v", header)
 	}
 	for _, l := range lines[1:] {
-		if c := strings.Count(l, ","); c != 10-1 && !strings.Contains(l, `"`) {
+		if c := strings.Count(l, ","); c != 11-1 && !strings.Contains(l, `"`) {
 			t.Errorf("row %q has %d commas; a name with a comma must be quoted", l, c)
 		}
 	}

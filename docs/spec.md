@@ -144,6 +144,28 @@ optionally trims a trailing CR/LF and canonicalises JSON key order for `SecretSt
 parse as JSON. It is **off by default**, because normalisation hides real differences — two secrets
 differing only by a trailing newline are still two separately managed secrets.
 
+### Field-level comparison
+
+`--json-fields` (off by default) decomposes a `SecretString` that parses as a JSON **object** into
+its string leaves and compares each leaf individually. Motivation: two JSON documents with different
+shapes can share one credential field (`{"password": ...}` in both), and whole-document hashing
+cannot see that.
+
+Rules, in order:
+
+1. The top level must be a JSON object; anything else — non-JSON, arrays, scalars — is compared
+   whole, exactly as without the flag.
+2. Only **string leaves** participate. Numbers, booleans and nulls are configuration, not
+   credentials; including them would flood the report with matches no entropy filter can suppress.
+3. Leaves are addressed by flattened path (`parent.key`, `parent[index]`), which is recorded in the
+   finding for humans. The **match key is the value, not the path**: the same string under two
+   different field names is a match.
+4. When a document decomposes, the whole document is **not** also hashed — otherwise an identical
+   pair would be reported once per field and once more for the document. An object with zero string
+   leaves falls back to whole-value comparison, so it is never silently dropped.
+5. `--verify` re-derives the leaf via the same flattening. A field that no longer exists on the
+   second read counts as unreadable, exactly like a secret that no longer exists.
+
 ### Low-entropy noise
 
 Values such as `""`, `"true"`, `"1"`, `"changeme"` will match constantly, and the problem compounds

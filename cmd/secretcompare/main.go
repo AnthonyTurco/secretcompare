@@ -50,6 +50,7 @@ func run(args []string) int {
 		minEntropy  = fs.Float64("min-entropy", 0, "suppress findings below this Shannon entropy (bits/byte)")
 		minLength   = fs.Int("min-length", 0, "suppress findings shorter than this many bytes")
 		normalize   = fs.Bool("normalize", false, "trim trailing newlines and canonicalise JSON before hashing")
+		jsonFields  = fs.Bool("json-fields", false, "compare JSON objects field-by-field instead of whole-document")
 		stableIDs   = fs.Bool("stable-ids", false, "use unkeyed digests so buckets are trackable across runs")
 		verify      = fs.Bool("verify", false, "re-read matched secrets and byte-compare before reporting")
 		assertRO    = fs.Bool("assert-read-only", false, "ask IAM, per account, whether any write action is allowed")
@@ -270,6 +271,7 @@ func run(args []string) int {
 		MaxSecretsPerVault: cfg.Run.MaxSecretsPerVault,
 		MaxSecrets:         cfg.Run.MaxSecrets,
 		Normalize:          *normalize,
+		JSONFields:         *jsonFields,
 		StableIDs:          *stableIDs,
 	})
 
@@ -281,7 +283,7 @@ func run(args []string) int {
 		for _, t := range targets {
 			byID[t.Vault.ID] = t
 		}
-		findings = scan.Verify(ctx, findings, byID, h, *normalize)
+		findings = scan.Verify(ctx, findings, byID, h, *normalize, *jsonFields)
 		// Recompute classification counts after verification split buckets.
 	}
 

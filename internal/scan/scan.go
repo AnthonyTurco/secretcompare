@@ -32,7 +32,13 @@ type Options struct {
 	// run. It is enforced before each fetch, so it bounds API calls, memory and
 	// the number of plaintext values ever resident. 0 or negative is unlimited.
 	MaxSecrets int
-	Normalize  bool
+	// Normalize trims trailing newlines and canonicalises JSON before hashing.
+	Normalize bool
+	// JSONFields decomposes JSON object secrets into their string leaves and
+	// compares each leaf individually, so a credential shared between two
+	// differently-shaped documents is still a finding. Non-JSON secrets, and
+	// JSON payloads whose top level is not an object, are compared whole.
+	JSONFields bool
 	StableIDs  bool
 }
 
@@ -205,6 +211,19 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 }
 
 func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt Options) {
+	if opt.JSONFields {
+		// A JSON object is compared leaf by leaf. The whole document is
+		// deliberately not hashed as well: an identical pair would then be
+		// reported once per field and once more for the document itself.
+		// A document with no string leaves falls through to whole-value
+		// hashing, so it is never silently dropped from the comparison.
+		if fields, ok := hasher.JSONFields(sv.Value); ok && len(fields) > 0 {
+			for _, f := range fields {
+				addRow(eng, h, sv, opt, f.Path, f.Value)
+			}
+			return
+		}
+	}
 	v := sv.Value
 	if opt.Normalize {
 		v = hasher.TrimTrailingNewline(v)
@@ -212,6 +231,10 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 			v = c
 		}
 	}
+	addRow(eng, h, sv, opt, "", v)
+}
+
+func addRow(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt Options, field string, v []byte) {
 	// Two decimals is plenty to tell boilerplate from a real credential, and
 	// keeps the report readable.
 	entropy := math.Round(hasher.Entropy(v)*100) / 100
@@ -231,6 +254,7 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 			VaultID:      sv.Ref.VaultID,
 			AccountID:    sv.Ref.AccountID,
 			SecretName:   sv.Ref.Name,
+			Field:        field,
 			VersionStage: sv.VersionStage,
 			LastChanged:  changed,
 			Length:       len(v),
@@ -256,7 +280,7 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 //     finding is kept unverified rather than disappearing.
 //
 // This is a second read pass across the affected accounts; it is opt-in.
-func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, normalize bool) []engine.Bucket {
+func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, normalize, jsonFields bool) []engine.Bucket {
 	var out []engine.Bucket
 	for _, b := range findings {
 		groups := make(map[string][]engine.Location)
@@ -269,7 +293,17 @@ func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Ta
 				unverified++
 				continue
 			}
-			if normalize {
+			if jsonFields && m.Field != "" {
+				// Re-derive the leaf that was hashed on the first pass. A
+				// field that no longer exists counts as unreadable, exactly
+				// like a secret that no longer exists.
+				fv, found := hasher.FieldValue(val, m.Field)
+				if !found {
+					unverified++
+					continue
+				}
+				val = fv
+			} else if normalize {
 				val = hasher.TrimTrailingNewline(val)
 				if c, ok := hasher.CanonicalJSON(val); ok {
 					val = c

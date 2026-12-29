@@ -331,7 +331,7 @@ func TestVerifyReclassifiesSplitBucket(t *testing.T) {
 	for _, tg := range targets {
 		byID[tg.Vault.ID] = tg
 	}
-	verified := scan.Verify(context.Background(), findings, byID, h, false)
+	verified := scan.Verify(context.Background(), findings, byID, h, false, false)
 
 	if len(verified) != 1 {
 		t.Fatalf("verified findings = %d, want 1", len(verified))
@@ -366,7 +366,7 @@ func TestVerifyKeepsFindingWhenNothingCanBeReread(t *testing.T) {
 	byID := map[string]scan.Target{}
 	byID[targets[0].Vault.ID] = targets[0]
 	byID[targets[1].Vault.ID] = targets[1]
-	verified := scan.Verify(context.Background(), findings, byID, h, false)
+	verified := scan.Verify(context.Background(), findings, byID, h, false, false)
 
 	if len(verified) != 1 {
 		t.Fatalf("verified findings = %d, want the original kept", len(verified))
@@ -408,7 +408,7 @@ func TestVerifyDropsDisprovenMatch(t *testing.T) {
 	for _, tg := range targets {
 		byID[tg.Vault.ID] = tg
 	}
-	if got := scan.Verify(context.Background(), findings, byID, h, false); len(got) != 0 {
+	if got := scan.Verify(context.Background(), findings, byID, h, false, false); len(got) != 0 {
 		t.Fatalf("verified findings = %d, want 0: the values differ on re-read", len(got))
 	}
 }

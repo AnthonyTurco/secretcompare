@@ -232,6 +232,7 @@ output; it never changes what is scanned.
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
 | `--min-length` | `0` | Suppress findings shorter than this |
 | `--normalize` | off | Trim trailing newlines, canonicalise JSON |
+| `--json-fields` | off | Compare JSON objects field-by-field instead of whole-document |
 | `--stable-ids` | off | Unkeyed digests, trackable across runs (leaks to dictionary attack) |
 | `--verify` | off | Re-read matches and byte-compare, proving them |
 | `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
@@ -264,6 +265,17 @@ member that could not be re-read is counted on the finding rather than silently
 dropped. If nothing could be re-read, the finding is kept and marked unverified.
 
 ## Known limits
+
+Two secrets match only when their compared values are byte-identical. With
+`--json-fields`, a JSON object secret is decomposed into its string leaves
+(`parent.key`, `parent[index]`) and each leaf is compared individually, so a
+credential shared between two differently-shaped documents is still a finding.
+The match is on the value, not the key: the same string under different field
+names matches. Numbers, booleans and nulls are skipped — they are
+configuration, not credentials. Non-JSON secrets and JSON payloads whose top
+level is not an object are compared whole, and when a document decomposes, the
+whole document is not also compared, so identical documents report once per
+shared field, not once more for the document itself.
 
 - **Exhaustive by default.** Every secret in every nominated region is read. On a
   large organisation that is a lot of API calls and a lot of CloudTrail volume.

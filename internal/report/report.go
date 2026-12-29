@@ -115,7 +115,7 @@ func WriteCSV(w io.Writer, doc Document) error {
 	defer cw.Flush()
 	if err := cw.Write([]string{
 		"classification", "bucket", "verified", "account_id", "vault_id",
-		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
+		"secret_name", "field", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
 		"unverified_members",
 	}); err != nil {
 		return err
@@ -129,6 +129,7 @@ func WriteCSV(w io.Writer, doc Document) error {
 				m.AccountID,
 				m.VaultID,
 				m.SecretName,
+				m.Field,
 				m.VersionStage,
 				strconv.Itoa(m.Length),
 				fmt.Sprintf("%.2f", m.Entropy),
@@ -177,13 +178,30 @@ func WriteTable(w io.Writer, doc Document) error {
 			fmt.Fprintf(w, "  %-14s %-6s %d members%s\n",
 				f.Classification, f.Label, len(f.Members), state)
 
-			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		// The FIELD column only appears when the run decomposed JSON secrets;
+		// a whole-value run must not grow an empty column.
+		hasFields := false
+		for _, mem := range f.Members {
+			if mem.Field != "" {
+				hasFields = true
+				break
+			}
+		}
+		if hasFields {
+			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tFIELD\tBYTES\tLAST CHANGED")
+			for _, mem := range f.Members {
+				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%d\t%s\n",
+					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Field, mem.Length, date(mem.LastChanged))
+			}
+		} else {
 			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
 			for _, mem := range f.Members {
 				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
 					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
 			}
-			tw.Flush()
+		}
+		tw.Flush()
 			fmt.Fprintln(w)
 		}
 	}
