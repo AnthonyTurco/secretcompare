@@ -3,13 +3,14 @@ package config
 
 import (
 	"fmt"
-	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"io"
 	"os"
 	"reflect"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"gopkg.in/yaml.v3"
 )
 
@@ -132,6 +133,9 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("expected a single YAML document in %s", path)
+	}
 	if err := c.applyDefaults(); err != nil {
 		return nil, err
 	}
@@ -139,6 +143,16 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() error {
+	if c.Run.MaxSecrets < 0 || c.Run.MaxSecretsPerVault < 0 || c.Run.VaultsInFlight < 0 || c.Run.RequestsPerVault < 0 {
+		return fmt.Errorf("scan limits and concurrency cannot be negative")
+	}
+	for _, ids := range [][]string{c.Discovery.IncludeAccounts, c.Discovery.ExcludeAccounts} {
+		for _, id := range ids {
+			if !accountIDRe.MatchString(id) {
+				return fmt.Errorf("discovery filters require 12-digit account IDs")
+			}
+		}
+	}
 	if c.Run.VaultsInFlight <= 0 {
 		c.Run.VaultsInFlight = 8
 	}
@@ -220,6 +234,7 @@ func validateRole(a Account) error {
 	return nil
 }
 
+var regionRE = regexp.MustCompile("^[a-z][a-z0-9]*(-[a-z0-9]+)+-[0-9]+$")
 var accountIDRe = regexp.MustCompile(`^[0-9]{12}$`)
 
 // ExpandTemplate substitutes {{account_id}} in a role ARN template.
@@ -268,6 +283,9 @@ func (c *Config) ExpandVaults() ([]VaultSpec, error) {
 			return nil, fmt.Errorf("account %s has no regions: set run.regions, account regions, or --all-regions", a.AccountID)
 		}
 		for _, r := range regions {
+			if !regionRE.MatchString(r) {
+				return nil, fmt.Errorf("invalid region in account %s", a.AccountID)
+			}
 			id := VaultID(a.AccountID, r)
 			spec := VaultSpec{
 				VaultID:         id,

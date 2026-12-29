@@ -313,6 +313,10 @@ func (p *Provider) fetchOneByOne(ctx context.Context, refs []provider.SecretRef)
 			})
 			continue
 		}
+		if (out.Name != nil && *out.Name != r.Name) || (r.ARN != "" && out.ARN != nil && *out.ARN != r.ARN) {
+			skips = append(skips, provider.Skip{VaultID: r.VaultID, SecretName: r.Name, Reason: "UnexpectedResponse"})
+			continue
+		}
 		if out.SecretString == nil && out.SecretBinary == nil {
 			skips = append(skips, provider.Skip{VaultID: r.VaultID, SecretName: r.Name, Reason: "MissingValue"})
 			continue

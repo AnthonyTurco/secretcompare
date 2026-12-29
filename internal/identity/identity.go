@@ -218,9 +218,24 @@ func sanitizeSessionName(prefix, runID string) string {
 // SessionName is the STS session name used for every AssumeRole call.
 func (m *Manager) SessionName() string { return m.sessionName }
 
+// Reuse the SDK credential provider, including its refresh behavior.
+func (m *Manager) loadBase(ctx context.Context, profile string) (aws.Config, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg, ok := m.bases[profile]; ok {
+		return cfg, nil
+	}
+	cfg, err := m.baseFor(ctx, profile)
+	if err == nil {
+		m.bases[profile] = cfg
+	}
+	return cfg, err
+}
+
 // Base returns the default base configuration, used for organisation discovery.
 func (m *Manager) Base(ctx context.Context) (aws.Config, error) {
-	return m.baseFor(ctx, "")
+	base, err := m.loadBase(ctx, m.defaultProfile)
+	return stsConfig(base), err
 }
 
 // For returns a config bound to one account's role, external ID, region and MFA.
@@ -231,12 +246,12 @@ func (m *Manager) For(ctx context.Context, req Request) (aws.Config, error) {
 	if req.Profile == "" {
 		req.Profile = m.defaultProfile
 	}
-	base, err := m.baseFor(ctx, req.Profile)
+	base, err := m.loadBase(ctx, req.Profile)
 	if err != nil {
 		return aws.Config{}, err
 	}
 
-	cfg := base
+	cfg := stsConfig(base)
 	if req.Region != "" {
 		cfg.Region = req.Region
 	}

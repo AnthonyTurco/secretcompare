@@ -27,3 +27,10 @@ func TestFilteredDiscovery(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestMissingRequestedAccount(t *testing.T) {
+	_, err := accounts(context.Background(), orgFixture{}, "arn:aws:iam::{{account_id}}:role/test", "", []string{"111111111111", "999999999999"}, nil, nil)
+	if err == nil {
+		t.Error("unlisted account silently omitted")
+	}
+}

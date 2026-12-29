@@ -1,8 +1,6 @@
 package hasher
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -20,13 +18,8 @@ type Field struct {
 // object, so callers fall back to whole-value hashing. An object with no
 // string leaves returns a nil slice and true. Require exactly one document.
 func JSONFields(v []byte) ([]Field, bool) {
-	if !json.Valid(v) {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(v))
-	dec.UseNumber()
-	var root interface{}
-	if err := dec.Decode(&root); err != nil {
+	root, ok := decodeJSON(v)
+	if !ok {
 		return nil, false
 	}
 	obj, ok := root.(map[string]interface{})

@@ -261,7 +261,7 @@ output; it never changes what is scanned.
 | `--verify` | off | Re-read matches and byte-compare, proving them |
 | `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
 | `--fail-on-incomplete` | off | Exit `2` if any vault was skipped, truncated, or had unread secrets |
-| `--max-secrets` | config | Global cap, enforced before each fetch |
+| `--max-secrets` | config | Global first-pass limit |
 | `--max-secrets-per-vault` | config | Per-vault cap |
 | `--all-regions` | off | Scan every region each account has enabled |
 | `--concurrency` | `8` | Vaults scanned in parallel |
@@ -282,7 +282,14 @@ hashes alike.
 Caps limit first-pass secret references. Listing, retries, fallback calls and
 verification can make additional requests. JSON coverage distinguishes eligible,
 attempted and capped counts, verification reads, and first-pass provider metrics.
-A region fallback makes coverage incomplete. If no values can be read despite
+A region fallback or failed verification read makes coverage incomplete, even
+if the final classification filter hides the affected finding. JSON reports
+include per-vault verification_reads and verification_failures. Organization
+discovery rejects requested IDs absent from the inventory. Inactive accounts
+remain out of scope. Use an enabled region in your base AWS profile for STS
+and region discovery. Without one the default is us-east-1.
+
+If no values can be read despite
 failed reads, the run exits 2. A successful empty scan remains valid.
 CSV files include a separate .coverage.json companion. Streamed CSV prints
 coverage totals to stderr. Output files are replaced with private files.
@@ -310,6 +317,8 @@ without string leaves falls back to whole-value comparison, as does an empty obj
 Use `--show-field-paths` with `--json-fields` only when JSON key names are safe
 to disclose. This exposes the first matching JSON Pointer per secret and value
 in table, CSV and JSON. Keys may contain sensitive data, including credentials.
+JSON with duplicate keys or invalid UTF-8 falls back to whole-value comparison.
+A key that vanishes during verification counts as an incomplete verification read.
 Paths are hidden by default. Protect stdout and saved reports.
 
 - **Exhaustive by default.** Every secret in every nominated region is read. On a

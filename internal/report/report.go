@@ -78,7 +78,7 @@ func Build(runID string, started, finished time.Time, findings []engine.Bucket, 
 		meta.SecretsSkipped += c.Skipped
 		// A secret that could not be read is a comparison that never happened,
 		// so partial skips make coverage incomplete just as a skipped vault does.
-		if c.RegionFallback || c.Status != "ok" || c.Truncated || c.Skipped > 0 {
+		if c.VerificationFailures > 0 || c.RegionFallback || c.Status != "ok" || c.Truncated || c.Skipped > 0 {
 			meta.Incomplete = true
 		}
 	}
@@ -246,6 +246,9 @@ func renderTable(w io.Writer, doc Document) {
 	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
 	for _, c := range doc.Coverage {
 		notes := c.Reason
+		if c.VerificationFailures > 0 {
+			notes = fmt.Sprintf("verification failed for %d member(s) %s", c.VerificationFailures, notes)
+		}
 		if c.RegionFallback {
 			notes = "region list fallback " + notes
 		}
@@ -262,7 +265,7 @@ func renderTable(w io.Writer, doc Document) {
 
 	if m.Incomplete {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "COVERAGE INCOMPLETE: some vaults were skipped, errored or truncated. Run again before treating this as complete.")
+		fmt.Fprintln(w, "COVERAGE INCOMPLETE: some vaults, secrets or verification reads were incomplete. Run again before treating this as complete.")
 	}
 
 	if len(doc.ReadOnly) > 0 {
@@ -273,7 +276,7 @@ func renderTable(w io.Writer, doc Document) {
 		for _, r := range doc.ReadOnly {
 			verdict := "FAIL"
 			detail := strings.Join(r.Allowed, ", ")
-			if !r.Checked {
+			if !r.Checked && len(r.Allowed) == 0 {
 				verdict = "UNVERIFIED"
 				detail = r.Note
 			} else if len(r.Allowed) == 0 {

@@ -124,7 +124,7 @@ func verifyTargets(targets []scan.Target) map[string]scan.Target {
 func TestVerifyJSONFieldMembers(t *testing.T) {
 	targets := jsonFieldsTargets(doc(sharedToken, ""), doc(sharedToken, ""))
 	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2, JSONFields: true})
-	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, false, true)
+	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, scan.VerifyOptions{})
 	if len(verified) != 1 || !verified[0].Verified {
 		t.Fatalf("verified = %+v, want one verified finding", verified)
 	}
@@ -148,7 +148,7 @@ func TestVerifyJSONFieldVanishedOnReRead(t *testing.T) {
 		return []byte(`{"username":"admin"}`), true
 	}
 	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2, JSONFields: true})
-	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, false, true)
+	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, scan.VerifyOptions{})
 	if len(verified) != 1 {
 		t.Fatalf("findings = %d, want the unverified finding kept", len(verified))
 	}
@@ -215,7 +215,7 @@ func TestJSONFieldsRequireDistinctSecrets(t *testing.T) {
 		if len(f) != 1 || len(f[0].Members) != 2 {
 			t.Fatal("wrong member count")
 		}
-		verified := scan.Verify(context.Background(), f, verifyTargets(targets), h, true, true)
+		verified := scan.Verify(context.Background(), f, verifyTargets(targets), h, scan.VerifyOptions{Normalize: true})
 		if len(verified) != 1 || !verified[0].Verified {
 			t.Fatal("verification mismatch")
 		}
@@ -226,7 +226,7 @@ func TestJSONFieldsNormalizeBothPasses(t *testing.T) {
 	for _, normalize := range []bool{false, true} {
 		targets := jsonFieldsTargets([]byte(`{"field":"example\n"}`), []byte("example\n"))
 		f, _, h := build(t, targets, scan.Options{JSONFields: true, Normalize: normalize})
-		v := scan.Verify(context.Background(), f, verifyTargets(targets), h, normalize, true)
+		v := scan.Verify(context.Background(), f, verifyTargets(targets), h, scan.VerifyOptions{Normalize: normalize})
 		if len(v) != 1 || !v[0].Verified {
 			t.Fatalf("normalize=%v lost match", normalize)
 		}
@@ -242,5 +242,26 @@ func TestFieldControlCharacters(t *testing.T) {
 	buf.Reset()
 	if err := report.WriteCSV(&buf, report.Document{Findings: f}); err != nil || !strings.Contains(buf.String(), "'=formula") {
 		t.Fatal("unsafe CSV")
+	}
+}
+
+func TestFieldVerificationFailurePreservedInCoverage(t *testing.T) {
+	targets := jsonFieldsTargets(doc(sharedToken, ""), doc(sharedToken, ""))
+	findings, cov, h := build(t, targets, scan.Options{JSONFields: true})
+	targets[1].Prov.(*fake.Provider).Secrets[0].Value = []byte("{\"other\":\"value\"}")
+	verified := scan.Verify(context.Background(), findings, verifyTargets(targets), h, scan.VerifyOptions{Coverage: cov})
+	if len(verified) != 1 || verified[0].Verified || cov[1].VerificationFailures != 1 || cov[0].VerificationFailures != 0 {
+		t.Fatal("missing key did not leave per-vault evidence")
+	}
+	filtered := report.Build("test", time.Now(), time.Now(), nil, cov, nil, 0, 0)
+	if !filtered.Meta.Incomplete {
+		t.Fatal("output filter hid partial coverage")
+	}
+}
+func TestJSONDuplicateKeyFallback(t *testing.T) {
+	targets := jsonFieldsTargets([]byte("{\"k\":\"first\",\"k\":\"second\"}"), []byte("second"))
+	f, _, _ := build(t, targets, scan.Options{JSONFields: true, Normalize: true})
+	if len(f) != 0 {
+		t.Fatal("duplicate key silently overwritten")
 	}
 }

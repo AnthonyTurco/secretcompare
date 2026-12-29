@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -88,6 +89,10 @@ func run(args []string) int {
 	}
 	if *showPaths {
 		fmt.Fprintln(os.Stderr, "warning: reports include sensitive JSON key names. Keep all output private.")
+	}
+	if *maxSecrets < -1 || *maxPerVault < -1 || *minLength < 0 || math.IsNaN(*minEntropy) || *minEntropy < 0 || *minEntropy > 8 || *concurrency < -1 || *perVault < -1 || *concurrency == 0 || *perVault == 0 {
+		fmt.Fprintln(os.Stderr, "secretcompare: invalid cap, concurrency, minimum length or entropy")
+		return 2
 	}
 	switch *format {
 	case "table", "json", "csv":
@@ -241,7 +246,8 @@ func run(args []string) int {
 		k := key{v.AccountID, profileName, v.RoleARN, v.ExternalID, v.MFASerial}
 		checked, ok := probes[k]
 		if !ok {
-			acfg, err := idm.For(ctx, identity.Request{Profile: v.Profile, RoleARN: v.RoleARN, ExternalID: v.ExternalID, Region: v.Region, MFASerial: v.MFASerial})
+			// An opt-in vault region may be disabled. Use the base identity region for STS.
+			acfg, err := idm.For(ctx, identity.Request{Profile: v.Profile, RoleARN: v.RoleARN, ExternalID: v.ExternalID, MFASerial: v.MFASerial})
 			if err == nil {
 				err = identity.Probe(ctx, acfg, v.AccountID, v.RoleARN)
 			}
@@ -283,17 +289,10 @@ func run(args []string) int {
 
 	if *verify && len(findings) > 0 {
 		byID := make(map[string]scan.Target, len(targets))
-		index := map[string]int{}
-		for i, t := range targets {
+		for _, t := range targets {
 			byID[t.Vault.ID] = t
-			index[t.Vault.ID] = i
 		}
-		for _, f := range findings {
-			for _, m := range f.Members {
-				coverage[index[m.VaultID]].VerificationReads++
-			}
-		}
-		findings = scan.Verify(ctx, findings, byID, h, *normalize, *jsonFields)
+		findings = scan.Verify(ctx, findings, byID, h, scan.VerifyOptions{Normalize: *normalize, Coverage: coverage})
 	}
 	if *only != "" {
 		filtered := findings[:0]
@@ -315,9 +314,9 @@ func run(args []string) int {
 	}
 	if *debug {
 		for _, c := range coverage {
-			if c.Skipped > 0 || c.Status != "ok" || c.RegionFallback || c.Truncated {
-				fmt.Fprintf(os.Stderr, "debug: %s status=%s scanned=%d skipped=%d reasons=%v note=%q\n",
-					c.VaultID, c.Status, c.Scanned, c.Skipped, c.SkipReasons, c.Note)
+			if c.VerificationFailures > 0 || c.Skipped > 0 || c.Status != "ok" || c.RegionFallback || c.Truncated {
+				fmt.Fprintf(os.Stderr, "debug: %s status=%s scanned=%d skipped=%d reasons=%v verification_failures=%d reason=%q note=%q\n",
+					c.VaultID, c.Status, c.Scanned, c.Skipped, c.SkipReasons, c.VerificationFailures, c.Reason, c.Note)
 			}
 		}
 	}
@@ -407,11 +406,7 @@ func exitCode(doc report.Document, interrupted error, strict bool) int {
 // permission the role may lack, so failure is a warning and a fallback rather
 // than a skipped account: the secrets themselves may still be perfectly readable.
 func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Config, a config.Account) ([]string, bool) {
-	// Any enabled region endpoint answers for the whole partition.
-	region := identity.DefaultSTSRegion
-	if len(cfg.Run.Regions) > 0 {
-		region = cfg.Run.Regions[0]
-	}
+	// Resolve discovery independently of the order of nominated regions.
 	fallback := func(cause error) ([]string, bool) {
 		fmt.Fprintf(os.Stderr, "secretcompare: account %s: cannot list regions (%v); using the built-in region list\n", a.AccountID, awsprovider.ReasonFor(cause))
 		return config.AllRegions(), true
@@ -421,7 +416,6 @@ func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Conf
 		Profile:    a.Profile,
 		RoleARN:    a.RoleARN,
 		ExternalID: a.ExternalID,
-		Region:     region,
 		MFASerial:  cfg.MFASerialFor(a),
 	})
 	if err != nil {

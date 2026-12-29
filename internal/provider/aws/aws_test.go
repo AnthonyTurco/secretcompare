@@ -296,3 +296,11 @@ func TestBatchIntegrity(t *testing.T) {
 		t.Fatal("transient error disabled batches")
 	}
 }
+
+func TestIndividualReadRequiresMatchingIdentity(t *testing.T) {
+	api := &fakeAPI{gets: map[string]*secretsmanager.GetSecretValueOutput{"s0": {Name: aws.String("other"), SecretString: aws.String("fixture")}}}
+	values, skips, err := newProvider(api, nil, nil, "AWSPREVIOUS", 1).Fetch(context.Background(), testVault, refs(1))
+	if err != nil || len(values) != 0 || len(skips) != 1 || skips[0].Reason != "UnexpectedResponse" {
+		t.Fatal("wrong secret attributed to requested name")
+	}
+}
