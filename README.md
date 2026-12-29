@@ -423,6 +423,12 @@ go run ./cmd/secretcompare-demo
 go run ./cmd/secretcompare-demo json
 ```
 
+## Contributing and security
+
+Read the [contribution guide](CONTRIBUTING.md) and [draft contributor agreement](CLA.md)
+before submitting changes. Follow the [security policy](SECURITY.md) to report
+a vulnerability privately.
+
 ## License
 
 Secret Compare is source-available. Choose either license for this revision.
