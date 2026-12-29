@@ -255,6 +255,8 @@ output; it never changes what is scanned.
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
 | `--min-length` | `0` | Suppress findings shorter than this |
 | `--normalize` | off | Trim trailing newlines, canonicalise JSON |
+| `--show-field-paths` | off | Include sensitive JSON key paths with `--json-fields` |
+| `--json-fields` | off | Compare JSON objects field-by-field instead of whole-document |
 | `--stable-ids` | off | Unkeyed digests, trackable across runs (leaks to dictionary attack) |
 | `--verify` | off | Re-read matches and byte-compare, proving them |
 | `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
@@ -298,6 +300,26 @@ member that could not be re-read is counted on the finding rather than silently
 dropped. If nothing could be re-read, the finding is kept and marked unverified.
 
 ## Known limits
+
+Two secrets match only when their compared values are byte-identical. With
+`--json-fields`, a JSON object secret is decomposed into its string leaves
+(`/parent/key`, `/parent/0`) and each leaf is compared individually, so a
+credential shared between two differently-shaped documents is still a finding.
+The match is on the value, not the key: the same string under different field
+names matches. Numbers, booleans and nulls are skipped — they are
+configuration, not credentials. Non-JSON secrets and JSON payloads whose top
+level is not an object are compared whole, and when a document decomposes, the
+whole document is not also compared, so identical documents report once per
+distinct shared value. Repeated values in one secret alone never count.
+Normalization applies equally to fields and whole values. A nonempty object
+without string leaves falls back to whole-value comparison, as does an empty object.
+
+Use `--show-field-paths` with `--json-fields` only when JSON key names are safe
+to disclose. This exposes the first matching JSON Pointer per secret and value
+in table, CSV and JSON. Keys may contain sensitive data, including credentials.
+JSON with duplicate keys or invalid UTF-8 falls back to whole-value comparison.
+A key that vanishes during verification counts as an incomplete verification read.
+Paths are hidden by default. Protect stdout and saved reports.
 
 - **Exhaustive by default.** Every secret in every nominated region is read. On a
   large organisation that is a lot of API calls and a lot of CloudTrail volume.

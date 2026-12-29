@@ -53,6 +53,8 @@ func run(args []string) int {
 		minEntropy  = fs.Float64("min-entropy", 0, "suppress findings below this Shannon entropy (bits/byte)")
 		minLength   = fs.Int("min-length", 0, "suppress findings shorter than this many bytes")
 		normalize   = fs.Bool("normalize", false, "trim trailing newlines and canonicalise JSON before hashing")
+		showPaths   = fs.Bool("show-field-paths", false, "include sensitive JSON key paths in reports with --json-fields")
+		jsonFields  = fs.Bool("json-fields", false, "compare JSON objects field-by-field instead of whole-document")
 		stableIDs   = fs.Bool("stable-ids", false, "use unkeyed digests so buckets are trackable across runs")
 		verify      = fs.Bool("verify", false, "re-read matched secrets and byte-compare before reporting")
 		assertRO    = fs.Bool("assert-read-only", false, "ask IAM, per account, whether any write action is allowed")
@@ -81,6 +83,13 @@ func run(args []string) int {
 		return 2
 	}
 
+	if *showPaths && !*jsonFields {
+		fmt.Fprintln(os.Stderr, "--show-field-paths requires --json-fields")
+		return 2
+	}
+	if *showPaths {
+		fmt.Fprintln(os.Stderr, "warning: reports include sensitive JSON key names. Keep all output private.")
+	}
 	if *maxSecrets < -1 || *maxPerVault < -1 || *minLength < 0 || math.IsNaN(*minEntropy) || *minEntropy < 0 || *minEntropy > 8 || *concurrency < -1 || *perVault < -1 || *concurrency == 0 || *perVault == 0 {
 		fmt.Fprintln(os.Stderr, "secretcompare: invalid cap, concurrency, minimum length or entropy")
 		return 2
@@ -271,6 +280,7 @@ func run(args []string) int {
 		MaxSecretsPerVault: cfg.Run.MaxSecretsPerVault,
 		MaxSecrets:         cfg.Run.MaxSecrets,
 		Normalize:          *normalize,
+		JSONFields:         *jsonFields,
 		StableIDs:          *stableIDs,
 	})
 
@@ -293,6 +303,9 @@ func run(args []string) int {
 		}
 		findings = filtered
 	}
+	if !*showPaths {
+		hidePaths(findings)
+	}
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
@@ -313,6 +326,14 @@ func run(args []string) int {
 		return 2
 	}
 	return exitCode(doc, ctx.Err(), *failIncompl)
+}
+
+func hidePaths(findings []engine.Bucket) {
+	for _, f := range findings {
+		for i := range f.Members {
+			f.Members[i].Field = ""
+		}
+	}
 }
 
 func output(path, format string, doc report.Document) error {

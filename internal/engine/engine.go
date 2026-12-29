@@ -42,9 +42,13 @@ func (c Classification) Severity() int {
 
 // Location is one place a value was found. It never contains the value.
 type Location struct {
-	VaultID      string    `json:"vault_id"`
-	AccountID    string    `json:"account_id"`
-	SecretName   string    `json:"secret_name"`
+	VaultID    string `json:"vault_id"`
+	AccountID  string `json:"account_id"`
+	SecretName string `json:"secret_name"`
+	// Field is the flattened JSON path of the compared leaf, set only when
+	// the secret was decomposed with --json-fields. Empty means the whole
+	// value was hashed.
+	Field        string    `json:"field,omitempty"`
 	VersionStage string    `json:"version_stage,omitempty"`
 	LastChanged  time.Time `json:"-"`
 	Length       int       `json:"length_bytes"`
@@ -58,6 +62,7 @@ func (l Location) MarshalJSON() ([]byte, error) {
 		VaultID      string  `json:"vault_id"`
 		AccountID    string  `json:"account_id"`
 		SecretName   string  `json:"secret_name"`
+		Field        string  `json:"field,omitempty"`
 		VersionStage string  `json:"version_stage,omitempty"`
 		LastChanged  string  `json:"last_changed,omitempty"`
 		Length       int     `json:"length_bytes"`
@@ -67,6 +72,7 @@ func (l Location) MarshalJSON() ([]byte, error) {
 		VaultID:      l.VaultID,
 		AccountID:    l.AccountID,
 		SecretName:   l.SecretName,
+		Field:        l.Field,
 		VersionStage: l.VersionStage,
 		Length:       l.Length,
 		Entropy:      l.Entropy,

@@ -33,7 +33,13 @@ type Options struct {
 	// MaxSecrets limits first-pass references across all vaults. Retries,
 	// fallback and verification may make additional calls. Zero is unlimited.
 	MaxSecrets int
-	Normalize  bool
+	// Normalize trims trailing newlines and canonicalises JSON before hashing.
+	Normalize bool
+	// JSONFields decomposes JSON object secrets into their string leaves and
+	// compares each leaf individually, so a credential shared between two
+	// differently-shaped documents is still a finding. Non-JSON secrets, and
+	// JSON payloads whose top level is not an object, are compared whole.
+	JSONFields bool
 	StableIDs  bool
 }
 
@@ -225,7 +231,27 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 }
 
 func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt Options) {
+	if opt.JSONFields {
+		if fields, ok := hasher.JSONFields(sv.Value); ok && len(fields) > 0 {
+			// A secret contributes at most one location per normalized value.
+			// Traversal order makes the representative path deterministic.
+			seen := make(map[hasher.Digest]bool, len(fields))
+			for _, f := range fields {
+				v := comparisonBytes(f.Value, opt.Normalize)
+				d := h.Digest(v)
+				if !seen[d] {
+					seen[d] = true
+					addRow(eng, sv, opt, f.Path, v, d)
+				}
+			}
+			return
+		}
+	}
 	v := comparisonBytes(sv.Value, opt.Normalize)
+	addRow(eng, sv, opt, "", v, h.Digest(v))
+}
+
+func addRow(eng *engine.Engine, sv provider.SecretValue, opt Options, field string, v []byte, d hasher.Digest) {
 	// Two decimals is plenty to tell boilerplate from a real credential, and
 	// keeps the report readable.
 	entropy := math.Round(hasher.Entropy(v)*100) / 100
@@ -238,13 +264,14 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 	}
 
 	row := engine.Row{
-		Digest:  h.Digest(v),
+		Digest:  d,
 		Length:  len(v),
 		Entropy: entropy,
 		Location: engine.Location{
 			VaultID:      sv.Ref.VaultID,
 			AccountID:    sv.Ref.AccountID,
 			SecretName:   sv.Ref.Name,
+			Field:        field,
 			VersionStage: sv.VersionStage,
 			LastChanged:  changed,
 			Length:       len(v),
@@ -307,6 +334,10 @@ func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Ta
 				c.VerificationReads++
 			}
 			raw, ok := refetch(ctx, targets, m)
+			// The stored pointer identifies the exact leaf used on the first pass.
+			if ok && m.Field != "" {
+				raw, ok = hasher.FieldValue(raw, m.Field)
+			}
 			if !ok {
 				unverified++
 				if c != nil {

@@ -109,32 +109,43 @@ func WriteJSON(w io.Writer, doc Document) error {
 	return enc.Encode(doc)
 }
 
+func csvCell(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + s
+	}
+	return s
+}
+
 // WriteCSV emits one row per member, so it pivots cleanly in a spreadsheet.
 func WriteCSV(w io.Writer, doc Document) error {
 	cw := csv.NewWriter(w)
 
-	if err := cw.Write([]string{
-		"classification", "bucket", "verified", "account_id", "vault_id",
-		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
-		"unverified_members",
-	}); err != nil {
+	hasFields := false
+	for _, f := range doc.Findings {
+		for _, m := range f.Members {
+			if m.Field != "" {
+				hasFields = true
+				break
+			}
+		}
+	}
+	header := []string{"classification", "bucket", "verified", "account_id", "vault_id", "secret_name"}
+	if hasFields {
+		header = append(header, "field")
+	}
+	header = append(header, "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed", "unverified_members")
+	if err := cw.Write(header); err != nil {
 		return err
 	}
 	for _, f := range doc.Findings {
 		for _, m := range f.Members {
-			if err := cw.Write([]string{
-				string(f.Classification),
-				f.Label,
-				strconv.FormatBool(f.Verified),
-				m.AccountID,
-				m.VaultID,
-				m.SecretName,
-				m.VersionStage,
-				strconv.Itoa(m.Length),
-				fmt.Sprintf("%.2f", m.Entropy),
-				date(m.LastChanged),
-				strconv.Itoa(f.Unverified),
-			}); err != nil {
+			row := []string{string(f.Classification), f.Label, strconv.FormatBool(f.Verified), m.AccountID, m.VaultID, csvCell(m.SecretName)}
+			if hasFields {
+				row = append(row, csvCell(m.Field))
+			}
+			row = append(row, csvCell(m.VersionStage), strconv.Itoa(m.Length), strconv.FormatFloat(m.Entropy, 'f', 2, 64), date(m.LastChanged), strconv.Itoa(f.Unverified))
+			if err := cw.Write(row); err != nil {
 				return err
 			}
 		}
@@ -203,10 +214,27 @@ func renderTable(w io.Writer, doc Document) {
 				f.Classification, f.Label, len(f.Members), state)
 
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
+			// The FIELD column only appears when the run decomposed JSON secrets;
+			// a whole-value run must not grow an empty column.
+			hasFields := false
 			for _, mem := range f.Members {
-				fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
-					mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
+				if mem.Field != "" {
+					hasFields = true
+					break
+				}
+			}
+			if hasFields {
+				fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tFIELD\tBYTES\tLAST CHANGED")
+				for _, mem := range f.Members {
+					fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%d\t%s\n",
+						mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, strconv.Quote(mem.Field), mem.Length, date(mem.LastChanged))
+				}
+			} else {
+				fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
+				for _, mem := range f.Members {
+					fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%d\t%s\n",
+						mem.AccountID, mem.VaultID, mem.SecretName, mem.VersionStage, mem.Length, date(mem.LastChanged))
+				}
 			}
 			tw.Flush()
 			fmt.Fprintln(w)

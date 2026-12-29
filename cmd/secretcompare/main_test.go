@@ -22,7 +22,7 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 		name string
 		want int
 	}{
-		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2}, {"reread", 2}, {"optin", 0},
+		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2}, {"reread", 2}, {"optin", 0}, {"field-self", 0}, {"field-shared", 1}, {"field-paths", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -79,6 +79,13 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 						if tc.name == "single" || tc.name == "optin" {
 							v += name + strings.Split(r.Header.Get("Authorization"), "/")[2]
 						}
+						if strings.HasPrefix(tc.name, "field-") {
+							if name == "a" {
+								v = "{\"keymarker\":\"PRIVATE_MARKER\\n\",\"mirror\":\"PRIVATE_MARKER\\n\"}"
+							} else if tc.name == "field-self" {
+								v = "different"
+							}
+						}
 						values = append(values, map[string]string{"Name": name, "SecretString": v})
 					}
 					json.NewEncoder(w).Encode(map[string]any{"SecretValues": values})
@@ -107,10 +114,20 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got := run([]string{"--config", cfg, "--format", "json", "--out", out, "--verify", "--fail-on-incomplete", "--debug"})
+			args := []string{"--config", cfg, "--format", "json", "--out", out, "--verify", "--fail-on-incomplete", "--debug"}
+			if strings.HasPrefix(tc.name, "field-") {
+				args = append(args, "--json-fields", "--normalize")
+			}
+			if tc.name == "field-paths" {
+				args = append(args, "--show-field-paths")
+			}
+			got := run(args)
 			data, err := os.ReadFile(out)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "keymarker") != (tc.name == "field-paths") {
+				t.Fatal("wrong key disclosure")
 			}
 			if strings.Contains(string(data), "PRIVATE_MARKER") {
 				t.Fatal("diagnostic leak")
