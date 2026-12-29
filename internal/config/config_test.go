@@ -17,7 +17,7 @@ func TestExpandVaultsKeepsRolePerAccount(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	vaults, err := c.ExpandVaults(false)
+	vaults, err := c.ExpandVaults()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestAccountInheritsRunRegions(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	vaults, err := c.ExpandVaults(false)
+	vaults, err := c.ExpandVaults()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAccountRegionsOverrideRunRegions(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	vaults, err := c.ExpandVaults(false)
+	vaults, err := c.ExpandVaults()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestDisabledAccountExcluded(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	vaults, err := c.ExpandVaults(false)
+	vaults, err := c.ExpandVaults()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestNoRegionsIsAnError(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ExpandVaults(false); err == nil {
+	if _, err := c.ExpandVaults(); err == nil {
 		t.Fatal("want an error when no region can be resolved, got nil")
 	}
 }
@@ -130,10 +130,10 @@ func TestMFASerialInheritance(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.mfaSerialFor(c.Accounts[0]); got != "arn:aws:iam::111122223333:mfa/prod-only" {
+	if got := c.MFASerialFor(c.Accounts[0]); got != "arn:aws:iam::111122223333:mfa/prod-only" {
 		t.Errorf("override = %q, want the account's own serial", got)
 	}
-	if got := c.mfaSerialFor(c.Accounts[1]); got != "arn:aws:iam::111122223333:mfa/scanner" {
+	if got := c.MFASerialFor(c.Accounts[1]); got != "arn:aws:iam::111122223333:mfa/scanner" {
 		t.Errorf("inherit = %q, want the global serial", got)
 	}
 }
@@ -146,7 +146,7 @@ func TestMFASerialCanBeDisabledPerAccount(t *testing.T) {
 	if err := c.applyDefaults(); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.mfaSerialFor(c.Accounts[1]); got != "" {
+	if got := c.MFASerialFor(c.Accounts[1]); got != "" {
 		t.Errorf("serial = %q, want empty when disabled with \"none\"", got)
 	}
 	if !c.RequiresMFASource() {

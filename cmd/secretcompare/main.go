@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"golang.org/x/term"
 
 	"github.com/anthonyturco/secretcompare/internal/config"
@@ -28,6 +29,7 @@ import (
 	"github.com/anthonyturco/secretcompare/internal/provider"
 	awsprovider "github.com/anthonyturco/secretcompare/internal/provider/aws"
 	"github.com/anthonyturco/secretcompare/internal/readonly"
+	"github.com/anthonyturco/secretcompare/internal/regions"
 	"github.com/anthonyturco/secretcompare/internal/report"
 	"github.com/anthonyturco/secretcompare/internal/scan"
 )
@@ -54,7 +56,7 @@ func run(args []string) int {
 		failIncompl = fs.Bool("fail-on-incomplete", false, "exit 2 when any vault was skipped, errored or truncated")
 		maxSecrets  = fs.Int("max-secrets", -1, "global hard cap on secrets read; -1 uses the config value")
 		maxPerVault = fs.Int("max-secrets-per-vault", -1, "per-vault cap on secrets read; -1 uses the config value")
-		allRegions  = fs.Bool("all-regions", false, "scan every known region in each account")
+		allRegions  = fs.Bool("all-regions", false, "scan every region each account has enabled (ec2:DescribeRegions; built-in list if unavailable)")
 		concurrency = fs.Int("concurrency", -1, "vaults scanned in parallel; -1 uses the config value")
 		perVault    = fs.Int("requests-per-vault", -1, "concurrent requests inside one vault; -1 uses the config value")
 		stage       = fs.String("version-stage", "", "secret version stage (default AWSCURRENT)")
@@ -162,7 +164,18 @@ func run(args []string) int {
 		cfg.Accounts = accounts
 	}
 
-	vaults, err := cfg.ExpandVaults(*allRegions)
+	// --all-regions asks each account which regions it has enabled. An account that
+	// cannot be asked falls back to the built-in list, and says so.
+	if *allRegions {
+		for i := range cfg.Accounts {
+			if !cfg.Accounts[i].IsEnabled() {
+				continue
+			}
+			cfg.Accounts[i].Regions = accountRegions(ctx, idm, cfg, cfg.Accounts[i])
+		}
+	}
+
+	vaults, err := cfg.ExpandVaults()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "secretcompare: %v\n", err)
 		return 2
@@ -331,6 +344,39 @@ func run(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// accountRegions returns the regions an account has enabled.
+//
+// DescribeRegions needs no special insight into secrets, but it does need a
+// permission the role may lack, so failure is a warning and a fallback rather
+// than a skipped account: the secrets themselves may still be perfectly readable.
+func accountRegions(ctx context.Context, idm *identity.Manager, cfg *config.Config, a config.Account) []string {
+	// Any enabled region endpoint answers for the whole partition.
+	region := identity.DefaultSTSRegion
+	if len(cfg.Run.Regions) > 0 {
+		region = cfg.Run.Regions[0]
+	}
+	fallback := func(cause error) []string {
+		fmt.Fprintf(os.Stderr, "secretcompare: account %s: cannot list regions (%v); using the built-in region list\n", a.AccountID, cause)
+		return config.AllRegions()
+	}
+
+	acfg, err := idm.For(ctx, identity.Request{
+		Profile:    a.Profile,
+		RoleARN:    a.RoleARN,
+		ExternalID: a.ExternalID,
+		Region:     region,
+		MFASerial:  cfg.MFASerialFor(a),
+	})
+	if err != nil {
+		return fallback(err)
+	}
+	names, err := regions.Enabled(ctx, ec2.NewFromConfig(acfg))
+	if err != nil {
+		return fallback(err)
+	}
+	return names
 }
 
 // isTerminal reports whether stdin can actually be prompted.

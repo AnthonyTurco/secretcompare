@@ -1,10 +1,16 @@
 # Secret Compare — Application Specification
 
-Status: draft for review
+Status: implementation reference, updated to v0.1.2
 Decisions settled:
 - Duplicate values **within** a single vault are findings.
 - Delivery is a CLI.
 - **Multiple AWS accounts are first-class**; every nominated account is enumerated exhaustively.
+- Each account may use a **different role**, external ID, base profile and MFA device.
+- **MFA** is supported as an option.
+
+This document describes the tool as built. Where an earlier draft and the code disagreed, the
+code won and this text was corrected, because a specification that misdescribes its tool is worse
+than none.
 
 ---
 
@@ -50,7 +56,7 @@ pretending otherwise causes design errors. The mapping:
 Consequences that follow directly:
 
 - Two secrets in the same account but different regions are in **different vaults** and produce a
-  `cross-vault` finding.
+  `cross-region` finding.
 - One account can contribute many vaults to a single run.
 - `vault_id` is the stable join key in every output format.
 
@@ -119,6 +125,11 @@ never changes what is scanned or hashed.
 A bucket is classified by its widest spread: members in accounts A and B, in different regions,
 produce a `cross-account` finding.
 
+Under `--verify` a bucket may split, because the second read can show that some members no longer
+agree. Each piece is then classified from **the members it has**, not inherited from the bucket it
+came from: a `cross-account` finding whose only cross-account member cannot be re-read is a
+`same-vault` finding among the members that remain.
+
 ### Collisions
 
 SHA-256 collisions are negligible. As cheap insurance each value's byte length is stored and a
@@ -140,6 +151,10 @@ with account count: every account has an `"enabled": "true"` somewhere. Every fi
 length and Shannon-entropy estimate; `--min-entropy` and `--min-length` suppress the boilerplate
 bucket. Suppressed findings are still counted in the summary, never silently dropped.
 
+An **empty value is never compared**, whatever the filters say. It has no value to compare, and every
+empty secret hashes alike, so without this rule each run would report all empty secrets as matching
+each other. Empty values are counted as suppressed.
+
 ## 6. Multi-account access
 
 ### 6.1 Identity model
@@ -155,16 +170,47 @@ Per account, in that account:
 - An attached policy granting only the read actions in FR-2. No `*` wildcards on the resource where
   a specific ARN pattern will do.
 
+Each account names its own `role_arn`, `external_id` and optionally a base `profile`, so
+accounts behind different SSO sessions or runner roles are supported. An account with no role uses
+the base identity directly. Sessions are cached per profile, role, external ID, duration and MFA
+device: two regions of one account share a session, and two accounts with different roles never do.
+
 Operational requirements:
 
-- **Session name** is set to `secret-compare/<run_id>`, so `AssumeRole` events are attributable in
-  each account's CloudTrail.
-- **Credentials are held in memory only**, scoped to the account's client, and never written to
-  `~/.aws`, a temp file, or a log.
-- **Refresh before expiry.** A run across dozens of accounts can outlive a temporary credential's
-  TTL. Sessions refresh at 80% of lifetime, mid-run, without dropping the table.
-- **`--role-external-id` and role ARN come from config**, never from a flag typed into shell history
-  in CI, where it would persist in job logs.
+- **Session name** is `secretcompare/<run_id>`, so `AssumeRole` events are attributable in each
+  account's CloudTrail.
+- **Credentials are held in memory only** and never written to `~/.aws`, a temp file or a log.
+- **Refresh before expiry.** Cached credentials are refreshed five minutes before they expire, so a
+  run across dozens of accounts outlives a session without a mid-scan failure.
+- **Role chaining is capped at one hour.** When the base identity is itself temporary, as in CI
+  (`oidc -> runner role -> target role`), a longer `role_duration` is reduced to one hour. AWS
+  rejects chained sessions beyond that, and the failure would otherwise appear as a skipped account.
+- **Role ARN, external ID and MFA device come from config**, not from a flag, so they do not persist
+  in shell history or CI logs. The one exception is `--mfa-serial`, which is not a secret.
+
+### 6.1.1 MFA (optional)
+
+Roles whose trust policy requires MFA are supported. The device belongs to the **base identity's**
+account. The code is passed to `sts:AssumeRole` as `SerialNumber` and `TokenCode`, which satisfies a
+trust policy conditioned on `aws:MultiFactorAuthPresent`.
+
+| `mfa.mode` | Use |
+|---|---|
+| `command` | A command that prints a current code on stdout. Preferred for unattended runs. |
+| `env` | The code is supplied in an environment variable. |
+| `prompt` | Read from the terminal. Suitable for a few accounts only. |
+| `auto` (default) | Command, then env, then prompt. |
+
+- `mfa.serial` sets the default device; an account's `mfa_serial` overrides it, and `none` disables
+  MFA for that account.
+- **A fresh code is obtained for every actual assume.** The SDK's `stscreds` helper captures its
+  options once, which would freeze a code at startup and send a stale one on refresh, so the tool
+  calls `AssumeRole` itself.
+- A prompted code is cached for 20 seconds so a multi-account run does not ask once per account.
+- If a device is configured and no source is available and stdin is not a terminal, the run fails
+  immediately with a message naming the fix. It never blocks on a read that cannot complete.
+- A command's stderr never contaminates the code. On failure one truncated line is shown.
+- SSO base identities complete MFA in the SSO login itself and need none of this.
 
 ### 6.2 Account discovery (optional)
 
@@ -181,23 +227,31 @@ Discovery never implies access: an account discovered but lacking the role is a 
 
 ## 7. Functional requirements
 
-- **FR-1 Configuration.** `vaults.yaml` declares a base identity and a list of accounts. Per account:
-  `account_id`, `role_arn`, optional `external_id`, optional `regions` override, optional
-  inclusion/exclusion filters by name prefix or tag. Per account it may also set `enabled: false`
-  to park an account without deleting its entry. No credentials in the file.
+- **FR-1 Configuration.** `vaults.yaml` declares a base identity, an optional MFA source and a list
+  of accounts. Per account: `account_id`, `role_arn`, optional `external_id`, optional base
+  `profile`, optional `mfa_serial`, optional `regions` override, and optional name-prefix
+  include/exclude filters. `enabled: false` parks an account without deleting its entry. The file
+  is parsed strictly: an unknown key is an error, not a silently ignored typo. No credentials in the
+  file.
 - **FR-2 Read-only enforcement.** The binary links no write API. The least-privilege IAM policy ships
   with the release, granting only `ListSecrets`, `BatchGetSecretValue`, `GetSecretValue`,
-  `DescribeSecret`, plus `kms:Decrypt` where CMK-encrypted. With `--assert-read-only`, the tool
+  `DescribeSecret` and `ec2:DescribeRegions`, plus `kms:Decrypt` where CMK-encrypted. With
+  `--assert-read-only`, the tool
   proves it at runtime via `iam:SimulatePrincipalPolicy` **in each account**, and reports per-account
   pass/fail rather than aborting the run — one over-privileged account must not blind you to the
   other thirty-nine.
 - **FR-3 Enumeration.** For each `(account, region)` vault: paginate `ListSecrets` to exhaustion.
   Never truncate silently. Regions come from the account's `regions` list, else the global default
-  list; `--all-regions` enumerates via `ec2:DescribeRegions` and scans every region the account can
-  see.
+  list. `--all-regions` asks each account with `ec2:DescribeRegions` and scans every region that
+  account has enabled, excluding regions it has not opted into. If the call is denied or fails, the
+  tool warns on stderr and falls back to a built-in list; that list cannot know about opt-ins and
+  must be updated by hand, so granting the permission is preferred.
 - **FR-4 Retrieval.** Prefer `BatchGetSecretValue` (up to 20 secrets per call); fall back to
-  per-secret `GetSecretValue`. `AWSCURRENT` only by default, `--version-stage` to include
-  `AWSPENDING`/`AWSPREVIOUS`.
+  per-secret `GetSecretValue`. `BatchGetSecretValue` is itself paginated and is followed to
+  exhaustion, so a chunk is never partially read. A batch call that fails outright is remembered:
+  later chunks go straight to individual reads instead of repeating the failing call.
+  `AWSCURRENT` only by default; because the batch call cannot select a version, `--version-stage`
+  forces the per-secret path.
 - **FR-5 Failure isolation, per account.** Failure at any level — role assumption denied, region
   unreachable, secret undecryptable, throttled — is recorded as a **skip with a reason code**, and
   the run continues. An account that cannot be reached at all is a skipped account, reported as
@@ -208,14 +262,38 @@ Discovery never implies access: an account discovered but lacking the role is a 
 - **FR-7 Reporting.** Each finding shows classification, bucket label, member count, and per member:
   account ID, vault_id, secret name, version stage, last-changed timestamp, value byte length.
 - **FR-8 Output formats.** Human table (default), JSON, CSV.
-- **FR-9 Exit codes.** `0` no findings, `1` findings present (CI gate), `2` error or incomplete
-  coverage under `--fail-on-incomplete`.
+- **FR-9 Exit codes.** `0` no findings, `1` findings present (CI gate), `2` error, a run in which
+  **no vault could be scanned** (so total failure is never mistaken for a clean result), or
+  incomplete coverage under `--fail-on-incomplete`.
 - **FR-10 Stable identifiers.** Bucket labels are run-local (`H1`, `H2`, ...) by default.
   `--stable-ids` switches to an unkeyed SHA-256 prefix for cross-run tracking, documented as trading
   privacy for continuity — a public digest enables dictionary lookup of low-entropy secrets.
-- **FR-11 Coverage report.** Always emitted, findings or not: per account, per region — secrets
-  scanned, secrets skipped and why, duration, role-assumption result. A run that covered 6 of 10
-  accounts must say so in one line a human will actually read.
+- **FR-11 Coverage report.** Always emitted, findings or not, and **written even when every vault
+  fails**, because that is when the evidence matters most: per vault — secrets scanned, secrets
+  skipped and why, duration, and the reason for any skip, error or truncation.
+
+### Completeness
+
+Coverage is **incomplete** if any vault was skipped or errored, any vault was truncated, or **any
+secret could not be read**. An unread secret is a comparison that never happened. The report says
+so, and `--fail-on-incomplete` exits `2`.
+
+### Caps
+
+`--max-secrets` (run-wide) and `--max-secrets-per-vault` are enforced **before each fetch**. A cap
+bounds API calls and the number of values ever resident, not merely the report. Reaching it stops
+further fetching and marks the affected vaults `truncated`, with the reason.
+
+### Verification (`--verify`)
+
+Each finding is re-read and byte-compared, turning a digest match into a proven one.
+
+- A finding may **split** into pieces; each is re-classified from its own members.
+- A member that cannot be re-read is counted on the finding as unverified. It is never dropped
+  without trace.
+- If nothing can be confirmed because members were unreadable, the finding is **kept and marked
+  unverified**. A failed second pass is not evidence that the match does not exist.
+- A finding is removed only when the second read shows the values genuinely differ.
 
 ## 8. Security requirements
 
@@ -237,39 +315,55 @@ Discovery never implies access: an account discovered but lacking the role is a 
 ## 9. Performance and limits
 
 - Target: 50 accounts x 3 regions x 500 secrets (75,000 secrets) in under 15 minutes.
+- **Measured, local cost:** that workload takes about 49 ms to list, hash and table
+  (`BenchmarkScanSeventyFiveThousand`). Processing is not the bottleneck; API latency and throttling
+  are, and the wall-clock target remains unconfirmed until measured against a real account.
 - **Concurrency is per vault, not global.** Quotas are per account and per region, so parallelism
   across accounts is free while parallelism inside one vault is not. A global worker pool would let
   one large account consume the entire budget while 49 others idle.
 - Default: 8 concurrent requests per vault, 8 vaults in flight. Both configurable.
 - Adaptive backoff on `ThrottlingException`, per vault.
-- Memory O(total secrets) for the table; values streamed into the hasher and released, at most one
-  batch page resident per vault.
-- `--max-secrets` hard cap, enforced globally and per account, to prevent a discovery run against a
-  large organisation from quietly becoming 500,000 secrets.
+- Memory O(total secrets) for the table; values are hashed as they are fetched and released, with
+  at most one batch page resident per vault. **Measured:** the table for 75,000 secrets holds about
+  12.6 MB, roughly 170 bytes per secret.
+- `--max-secrets` and `--max-secrets-per-vault` cap a run before it fetches, to prevent a discovery
+  run against a large organisation from quietly becoming 500,000 secrets.
 
 ## 10. Architecture
 
 ```
-cmd/secretcompare        CLI entry point
-internal/config          vaults.yaml parsing, account and region expansion
-internal/discovery       explicit list, or organizations:ListAccounts
-internal/identity        base identity, per-account AssumeRole, refresh, in-memory cache
-internal/provider        Provider interface
-    List(ctx) ([]SecretRef, error)
-    Fetch(ctx, []SecretRef) ([]SecretValue, error)
-    Describe() ProviderInfo
-internal/provider/aws    AWS Secrets Manager implementation
-internal/provider/azure  Azure Key Vault implementation (phase 2)
+cmd/secretcompare        CLI
+cmd/secretcompare-demo   fixed demo data, for inspecting output without AWS
+internal/config          vaults.yaml parsing, validation, account and region expansion
+internal/discovery       account list, or organizations:ListAccounts
+internal/regions         ec2:DescribeRegions, with the built-in list as fallback
+internal/identity        base identity, per-account AssumeRole, MFA, in-memory session cache
+internal/mfa             token sources: command, env, prompt
+internal/provider         read-only backend interface
+    Name() string
+    List(ctx, vault) ([]SecretRef, error)
+    Fetch(ctx, vault, refs) ([]SecretValue, []Skip, error)
+    BatchSize() int
+    MaxParallel() int
+internal/provider/aws    Secrets Manager, behind a read-only API interface
+internal/provider/fake   in-memory provider for tests and the demo
 internal/hasher          single-run ephemeral key, HMAC, normalisation, entropy
-internal/engine          shared table, classification, match selection
-internal/report          table, JSON, CSV writers, coverage report, redaction
-internal/readonly        per-account policy simulation / self-check
+internal/engine          shared digest table, classification
+internal/scan             per-vault scheduling, caps, verification pass
+internal/report          table, JSON, CSV, coverage
+internal/readonly        per-account IAM policy simulation
+policy/                  least-privilege IAM policy and trust policy
 ```
 
-A single static binary. Go is recommended: mature AWS and Azure SDKs, easy cross-compilation,
-explicit memory control, and a runtime that does not reorder buffers unpredictably while plaintext
-is live. Adding Azure in phase 2 means implementing one interface; the identity layer grows an Azure
-credential chain beside the AWS one, and nothing in the hasher, engine, or reporter changes.
+The provider interface has **no write method**, and the AWS provider depends on an interface with
+only `ListSecrets`, `BatchGetSecretValue` and `GetSecretValue`. Read-only is therefore a property of
+the types, not a promise in a document: no code path can reach a mutating call. It also lets the AWS
+layer be unit tested against a scripted client.
+
+A single static binary in Go: mature AWS and Azure SDKs, easy cross-compilation, explicit memory
+control, and a runtime that does not reorder buffers unpredictably while plaintext is live. Adding
+Azure in phase 2 means implementing one interface; the identity layer grows an Azure credential chain
+beside the AWS one, and nothing in the hasher, engine, or reporter changes.
 
 The engine must be **account-agnostic**. It receives `(vault_id, secret_name, digest, length, ...)`
 and knows nothing about STS, roles, or AWS. Multi-account support is a config, identity, and
@@ -295,6 +389,21 @@ concurrency problem; it must not leak into comparison logic.
 11. Non-UTF-8 binary secret hashed and matched correctly across accounts.
 12. `--verify` converts a matched bucket into a byte-confirmed match, including cross-account.
 13. Exit codes: `1` findings, `0` none, `2` error.
+14. With MFA configured, `AssumeRole` carries the configured serial and a token code; without it,
+    neither field is sent.
+15. Two assumes obtain two different codes: a code is never reused from startup.
+16. A role needing MFA with no token source and no terminal fails before any network call.
+17. `--max-secrets N` reads exactly N secrets in total, and the affected vaults are marked
+    truncated.
+18. A `BatchGetSecretValue` response spread over pages yields every value.
+19. After verification splits a finding, each piece carries the classification of its own members.
+20. A member that cannot be re-read is counted, and a finding nothing can confirm is kept unverified.
+21. Empty-valued secrets produce no finding.
+22. A vault with an unread secret makes coverage incomplete.
+23. When every vault fails, the report is still written in every output format.
+24. With `--all-regions`, regions the account has not opted into are not scanned.
+25. A secret with the same value in two accounts, different roles each, is reported as
+    `cross-account` with both account IDs.
 
 ## 12. Phase 2 preview — Azure Key Vault
 

@@ -81,8 +81,8 @@ and requiring an external ID:
 }
 ```
 
-Permissions (see `policy/secrets-read-only.json`): list and read only, plus an
-explicit `Deny` on every mutating action as a second line of defence.
+Permissions (see `policy/secrets-read-only.json`): list and read only, `ec2:DescribeRegions` for
+`--all-regions`, plus an explicit `Deny` on every mutating action as a second line of defence.
 
 ### 2. Nominate the accounts
 
@@ -237,7 +237,7 @@ output; it never changes what is scanned.
 | `--fail-on-incomplete` | off | Exit `2` if any vault was skipped, truncated, or had unread secrets |
 | `--max-secrets` | config | Global cap, enforced before each fetch |
 | `--max-secrets-per-vault` | config | Per-vault cap |
-| `--all-regions` | off | Scan every known region |
+| `--all-regions` | off | Scan every region each account has enabled |
 | `--concurrency` | `8` | Vaults scanned in parallel |
 | `--requests-per-vault` | `8` | Concurrent requests inside one vault |
 | `--version-stage` | `AWSCURRENT` | Which version to read |
@@ -269,9 +269,10 @@ dropped. If nothing could be re-read, the finding is kept and marked unverified.
   Set `--max-secrets` before the first production run.
 - **`--stable-ids` weakens the guarantee.** It exists for cross-run tracking, but a
   public digest of a low-entropy secret can be reversed with a dictionary.
-- **The region list is static.** `--all-regions` uses a compiled list rather than
-  `ec2:DescribeRegions`, so the tool needs no extra permission. Update
-  `internal/config/config.go` when AWS launches a region.
+- **`--all-regions` is only as good as the role's permissions.** It asks each account with
+  `ec2:DescribeRegions`, which the shipped policy grants. If the role lacks that permission the
+  tool warns and falls back to a built-in list, which cannot know whether an account has opted
+  into a region and must be updated by hand when AWS launches one.
 - **Report files are sensitive.** Secret names, account IDs and the map of which
   credential is shared where is a target list. Do not attach reports to tickets.
 - **One scan at a time.** No streaming or incremental mode; the table is built in

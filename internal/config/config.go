@@ -240,7 +240,7 @@ type VaultSpec struct {
 //
 // An account with no resolvable region is an error rather than a silent skip:
 // scanning zero regions and reporting success is the worst possible outcome.
-func (c *Config) ExpandVaults(allRegions bool) ([]VaultSpec, error) {
+func (c *Config) ExpandVaults() ([]VaultSpec, error) {
 	var out []VaultSpec
 	seen := make(map[string]struct{})
 	for _, a := range c.Accounts {
@@ -248,9 +248,6 @@ func (c *Config) ExpandVaults(allRegions bool) ([]VaultSpec, error) {
 			continue
 		}
 		regions := c.RegionsFor(a)
-		if allRegions {
-			regions = AllRegions()
-		}
 		if len(regions) == 0 {
 			return nil, fmt.Errorf("account %s has no regions: set run.regions, account regions, or --all-regions", a.AccountID)
 		}
@@ -267,7 +264,7 @@ func (c *Config) ExpandVaults(allRegions bool) ([]VaultSpec, error) {
 				RoleARN:         a.RoleARN,
 				ExternalID:      a.ExternalID,
 				Profile:         a.Profile,
-				MFASerial:       c.mfaSerialFor(a),
+				MFASerial:       c.MFASerialFor(a),
 				IncludePrefixes: a.IncludePrefixes,
 				ExcludePrefixes: a.ExcludePrefixes,
 			})
@@ -280,7 +277,7 @@ func (c *Config) ExpandVaults(allRegions bool) ([]VaultSpec, error) {
 //
 // Account-level values win over the global default, so a mixed estate can have
 // MFA on some roles and not others.
-func (c *Config) mfaSerialFor(a Account) string {
+func (c *Config) MFASerialFor(a Account) string {
 	serial := a.MFASerial
 	if serial == "" {
 		serial = c.MFA.Serial
@@ -295,7 +292,7 @@ func (c *Config) mfaSerialFor(a Account) string {
 // RequiresMFASource reports whether any account needs a token source.
 func (c *Config) RequiresMFASource() bool {
 	for _, a := range c.Accounts {
-		if a.IsEnabled() && c.mfaSerialFor(a) != "" {
+		if a.IsEnabled() && c.MFASerialFor(a) != "" {
 			return true
 		}
 	}
@@ -307,11 +304,12 @@ func VaultID(accountID, region string) string {
 	return "aws:" + accountID + ":" + region
 }
 
-// AllRegions returns the commercial AWS partitions' regions.
+// AllRegions returns a built-in list of the commercial partition's regions.
 //
-// This is a static list rather than an ec2:DescribeRegions call so that the tool
-// needs no additional permission and behaves identically from any network.
-// Update it when AWS launches a region.
+// This is a fallback for when an account cannot be asked which regions it has
+// enabled, for example because the role lacks ec2:DescribeRegions. It cannot
+// know whether an account has opted into a region, and it must be updated by
+// hand when AWS launches one. Prefer asking the account; see the regions package.
 func AllRegions() []string {
 	return []string{
 		"af-south-1",
