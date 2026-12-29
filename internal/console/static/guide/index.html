@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Secret Compare • Scan guide</title>
+    <style>
+      @font-face {
+        font-family: Plex;
+        src: url(../fonts/IBMPlexSans-Regular.woff2);
+      }
+      @font-face {
+        font-family: Plex;
+        font-weight: 600;
+        src: url(../fonts/IBMPlexSans-SemiBold.woff2);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #edf1f5;
+        color: #161616;
+        font:
+          16px/1.5 Plex,
+          sans-serif;
+      }
+      main,
+      nav {
+        max-width: 920px;
+        margin: auto;
+      }
+      nav {
+        background: #0d243e;
+        padding: 18px 32px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+      a {
+        color: #0043ce;
+      }
+      nav a {
+        color: white;
+      }
+      section {
+        background: white;
+        padding: clamp(18px, 5vw, 56px);
+        margin: 16px auto;
+        scroll-margin-top: 8px;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #0d243e;
+        color: white;
+        padding: 10px 18px;
+        font-weight: 600;
+        border-left: 6px solid #4593ff;
+      }
+      span {
+        font-size: 0.84em;
+        letter-spacing: 1px;
+      }
+      h1 {
+        font-weight: 400;
+        line-height: 1.14;
+        font-size: 2.15em;
+        margin: 0.72em 0 0.38em;
+      }
+      strong {
+        font-weight: 600;
+      }
+      p {
+        margin: 0.75em 0;
+      }
+      code {
+        font-size: 0.91em;
+        overflow-wrap: anywhere;
+      }
+      aside {
+        background: #edf5ff;
+        padding: 12px 16px;
+        border-left: 4px solid #0f62fe;
+        margin: 1em 0;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid #d0d7de;
+        margin: 20px auto;
+      }
+      @page {
+        size: A4;
+        margin: 13mm 15mm;
+      }
+      @media print {
+        body {
+          background: white;
+          font-size: 10.5pt;
+          line-height: 1.36;
+          print-color-adjust: exact;
+          -webkit-print-color-adjust: exact;
+        }
+        nav {
+          display: none;
+        }
+        section {
+          padding: 0;
+          margin: 0;
+          break-before: page;
+        }
+        section:first-child {
+          break-before: auto;
+        }
+        img {
+          width: auto;
+          max-width: 100%;
+          max-height: 151mm;
+          margin: 12px auto;
+        }
+        aside {
+          padding: 8px 12px;
+        }
+        h1 {
+          font-size: 23pt;
+        }
+        p {
+          orphans: 2;
+          widows: 2;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Help topics">
+      <a href="#providers">Start</a><a href="#identity">Identity</a
+      ><a href="#discovery">Discovery</a><a href="#scope">Scope</a
+      ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
+      ><a href="#execution">Progress</a><a href="#results">Results</a>
+    </nav>
+    <main>
+      <section id="providers">
+        <header>Secret Compare <span>01 / 08 &nbsp; PROVIDERS</span></header>
+        <h1>Run your first secret reuse scan</h1>
+        <p>
+          Use Secret Compare to find where the same value appears across AWS
+          Secrets Manager and Azure Key Vault. You can compare both clouds in
+          one run. The scanner reads values in memory and makes no changes to
+          your vaults.
+        </p>
+        <p>
+          Start <code>./secretcompare --gui</code> and open the private link
+          printed in your terminal on the same computer. Keep the terminal open.
+          Use <strong>Ctrl+C</strong> there to stop the console when you finish.
+        </p>
+        <img
+          src="providers.png"
+          alt="Choose AWS, Azure or both, or open a saved profile"
+        />
+        <p>
+          Select <strong>New scan</strong> or
+          <strong>Scan configuration</strong>. Choose the providers you need and
+          select <strong>Continue</strong>. Use <strong>Back</strong> to edit a
+          step. <strong>Start over</strong> clears the form.
+        </p>
+        <aside>
+          <strong>Try it without cloud access.</strong> Open the example
+          dashboard, select group H1 and switch to Account matrix. To prepare
+          settings offline, skip the sign-in and discovery buttons, enter IDs
+          manually and save a profile at Review.
+        </aside>
+        <p>
+          The screenshots in this guide use synthetic examples. For a first live
+          check, choose one authorized test account and region or one test vault
+          before expanding to your full inventory.
+        </p>
+      </section>
+      <section id="identity">
+        <header>Secret Compare <span>02 / 08 &nbsp; IDENTITY</span></header>
+        <h1>Check the identity you intend to use</h1>
+        <p>
+          <strong>AWS.</strong> Enter a local profile name or leave it blank for
+          the default credential chain. For a single account using the current
+          identity, leave the role blank. For multiple accounts or
+          Organizations, supply a role template such as
+          <code>arn:aws:iam::{{account_id}}:role/SecretCompareRead</code>.
+          Replace the role name with yours. Enter an external ID if the trust
+          policy requires it.
+        </p>
+        <img
+          src="identity.png"
+          alt="AWS base account check and Azure token check"
+        />
+        <p>
+          <strong>Azure.</strong> Sign in locally with Azure CLI or configure a
+          workload identity. The scanner uses the default Azure credential chain
+          for public Azure. Use <strong>Check Azure sign-in</strong> to request
+          a management token.
+        </p>
+        <aside>
+          <strong>What a successful check tells you.</strong> AWS returns the
+          base account. Azure confirms token acquisition. Target role
+          assumption, vault access and secret reads are checked during the
+          actual scan.
+        </aside>
+        <p>
+          If sign-in fails, refresh the local session and check the selected
+          profile or tenant. If AWS requires interactive MFA, use the CLI and
+          import the full JSON report in the console.
+        </p>
+      </section>
+      <section id="discovery">
+        <header>Secret Compare <span>03 / 08 &nbsp; DISCOVERY</span></header>
+        <h1>Find accounts and subscriptions</h1>
+        <p>
+          For known AWS accounts, choose <strong>Account IDs</strong> and enter
+          12-digit IDs separated by commas. For a changing inventory, choose
+          <strong>AWS Organizations</strong>. The discovery button lists active
+          accounts using the base identity and requires
+          <code>organizations:ListAccounts</code>.
+        </p>
+        <img
+          src="discovery.png"
+          alt="Active AWS accounts and a selected Azure subscription"
+        />
+        <p>
+          <strong>Azure.</strong> Choose
+          <strong>Discover enabled subscriptions</strong> and select each
+          subscription you want, or enter one UUID per line. Add a colon and
+          comma-separated vault names to restrict a subscription. You can also
+          pick vaults at the next step.
+        </p>
+        <aside>
+          In Organizations mode, an empty account list includes every active
+          account at run time. Select specific accounts to narrow the scan.
+          Azure requires at least one explicit subscription when enabled.
+        </aside>
+      </section>
+      <section id="scope">
+        <header>Secret Compare <span>04 / 08 &nbsp; SCOPE</span></header>
+        <h1>Limit regions and vaults</h1>
+        <p>
+          For global AWS coverage, leave
+          <strong>Discover all enabled regions</strong> checked. For a pilot,
+          clear it and enter a region such as <code>us-east-1</code>. Use commas
+          for multiple regions. IAM simulation is optional and checks write
+          permissions without writing.
+        </p>
+        <img
+          src="scope.png"
+          alt="All enabled AWS regions and the payments-prod vault selected"
+        />
+        <p>
+          For each Azure subscription, choose it in the dropdown and select
+          <strong>Discover vaults</strong> or type names. In this example only
+          <code>payments-prod</code> is selected. Clear the names to include all
+          visible vaults in that subscription.
+        </p>
+        <aside>
+          Azure requires vault inventory access at subscription scope and secret
+          list and get permissions at each vault. If discovery works but reads
+          fail, check data permissions, firewall rules and private endpoint DNS.
+        </aside>
+      </section>
+      <section id="comparison">
+        <header>Secret Compare <span>05 / 08 &nbsp; COMPARISON</span></header>
+        <h1>Choose what counts as a match</h1>
+        <p>
+          For exact whole-secret comparison, leave the comparison options off.
+          Start with a small scope first. Set both numeric fields to zero when
+          you want no cap and no minimum length.
+        </p>
+        <img
+          src="comparison.png"
+          alt="Comparison settings with JSON string fields and verification selected"
+        />
+        <p>
+          <strong>Secret cap</strong> limits first-pass references across the
+          scan. A capped scan can miss matches.
+          <strong>Minimum bytes</strong> suppresses shorter values, which can
+          reduce noise but also hide short credentials.
+        </p>
+        <p>
+          <strong>Compare individual JSON string values</strong> finds the same
+          string inside differently structured objects. This replaces
+          whole-object comparison for JSON objects. Common strings such as
+          environment names can also match.
+        </p>
+        <p>
+          <strong>Normalize</strong> accounts for JSON formatting and trailing
+          newlines. Use exact comparison when those differences matter.
+        </p>
+        <aside>
+          <strong>Verify matches</strong> rereads matched secrets and can
+          increase request counts. Check the final verification status before
+          planning a rotation.
+        </aside>
+      </section>
+      <section id="review">
+        <header>Secret Compare <span>06 / 08 &nbsp; REVIEW</span></header>
+        <h1>Review, save and reuse your scope</h1>
+        <p>
+          Check the identities, role, account selection, regions, subscription
+          filters and comparison rules. Confirm the full-scope checkbox when it
+          appears or go back to narrow the selection. Saving a file does not
+          start a scan.
+        </p>
+        <img
+          src="review.png"
+          alt="Review summary with confirmation and aligned Save profile and Export YAML controls"
+        />
+        <p>
+          <strong>Save profile.</strong> Enter a name and save the
+          <code>.scan-profile.json</code> file privately. Reopen it under
+          <strong>New scan → Open profile</strong>. Re-enter the external ID if
+          needed. Verify the scope again because dynamic inventories can change.
+        </p>
+        <aside>
+          <strong>Export YAML</strong> creates a CLI configuration that includes
+          any external ID. Keep it private. Use
+          <strong>Import report</strong> only for full scan results, not for
+          profiles or YAML.
+        </aside>
+      </section>
+      <section id="execution">
+        <header>Secret Compare <span>07 / 08 &nbsp; EXECUTION</span></header>
+        <h1>Monitor the run</h1>
+        <p>
+          Select <strong>Run scan</strong> after confirming the scope. The
+          scanner discovers targets and checks identities first. Large
+          organizations can take time before the vault count becomes available.
+        </p>
+        <img
+          src="execution.png"
+          alt="Live progress for a one-vault test scan with cancellation available"
+        />
+        <p>
+          <strong>Vaults processed</strong> counts completed targets, including
+          those with errors. An AWS target represents one account and region. An
+          Azure target generally represents one Key Vault. An inventory failure
+          may appear as a separate coverage entry.
+        </p>
+        <p>
+          <strong>Secrets scanned</strong> increases as each target finishes. A
+          single large vault can take time to update.
+          <strong>Vaults with gaps</strong> flags failed, skipped, truncated or
+          fallback coverage. Review the final report for verification failures.
+        </p>
+        <aside>
+          <strong>Cancel scan</strong> stops the run and keeps the previous
+          report on screen. Check the run label before sharing results. A
+          cancelled run does not produce a new full report.
+        </aside>
+        <p>
+          <strong>If the scan cannot start</strong>, check the private console
+          link, AWS trust policy, account IDs and Azure sign-in. Retry a small
+          known scope. If the server has stopped, start it again and open its
+          new link.
+        </p>
+        <p>
+          <strong>If a connection fails</strong>, confirm the scanner can reach
+          the cloud endpoints. Check whether another request is still running.
+          Do not paste a private link, account list or real report into a public
+          issue.
+        </p>
+      </section>
+      <section id="results">
+        <header>Secret Compare <span>08 / 08 &nbsp; RESULTS</span></header>
+        <h1>Turn findings into a remediation plan</h1>
+        <p>
+          The wizard closes and opens <strong>Overview</strong>. First check
+          <strong>Coverage</strong> for missing accounts, inaccessible vaults,
+          capped reads and verification failures. Resolve gaps and repeat the
+          scan before treating zero matches as a clean inventory.
+        </p>
+        <img
+          src="results.png"
+          alt="Example dashboard showing H1 across two AWS accounts and two Azure subscriptions"
+        />
+        <p>
+          <strong>Blast radius.</strong> Select a group to see affected
+          locations. In this example H1 appears in seven secrets across six
+          vaults. The graph shows observed reuse. Confirm downstream
+          applications and owners separately.
+        </p>
+        <p>
+          <strong>Account matrix.</strong> Compare groups by account and
+          subscription. Filter by scope or search for a name. Select a group
+          label to inspect the matching locations.
+        </p>
+        <p>
+          <strong>Remediation.</strong> Assign owners and due dates. Download
+          the HTML plan or print to PDF before leaving the page. The plan covers
+          the entire report, even if the dashboard is filtered. Save the JSON
+          report separately for future import.
+        </p>
+        <aside>
+          Coordinate replacement credentials with each owner, update consumers,
+          retire the old value and rescan the same scope. Protect reports and
+          plans because they identify sensitive names and locations.
+        </aside>
+      </section>
+    </main>
+  </body>
+</html>

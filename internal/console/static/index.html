@@ -6,6 +6,7 @@
     <title>Secret Compare · Local console</title>
     <link rel="stylesheet" href="/app.css" />
     <script src="/app.js" defer></script>
+    <script src="/wizard.js" defer></script>
   </head>
   <body>
     <header>
@@ -18,7 +19,12 @@
             stroke-width="2.2"
             d="M16 13a4.1 4.1 0 1 0-2 3l6 6m-3-3 3-3"
           /></svg
-        >Secret Compare <small>Local workspace</small>
+        >Secret Compare
+        <small
+          ><a href="/guide/" target="_blank" rel="noopener noreferrer"
+            >Help guide ↗</a
+          ></small
+        >
       </div>
       <nav aria-label="Workspace">
         <span>Analysis</span>
@@ -120,131 +126,288 @@
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
-    <dialog id="setup">
-      <form id="scope" autocomplete="off">
-        <div class="panelhead">
-          <h2>Configure scan</h2>
-          <button type="button" id="close" class="link" aria-label="Close">
-            ✕
-          </button>
+    <dialog id="setup" aria-labelledby="wizardTitle">
+      <form id="scope" autocomplete="off" novalidate>
+        <div class="wizardHead">
+          <strong>Configure scan</strong><span id="stepNumber"></span
+          ><button type="button" id="close" aria-label="Close">✕</button>
         </div>
-        <div class="formbody">
-          <p>
-            Choose one or both clouds. Access comes from the local AWS profile
-            and Microsoft Entra sign-in.
-          </p>
-          <fieldset>
-            <legend>
+        <ol id="steps" aria-label="Scan steps"></ol>
+        <div class="formbody" id="stage">
+          <h2 id="wizardTitle" tabindex="-1"></h2>
+          <section class="step">
+            <p>
+              Select one or both clouds. A single scan compares values across
+              all selected vaults.
+            </p>
+            <div class="cloudCards">
               <label
-                ><input id="aws" type="checkbox" checked /> Amazon Web
-                Services</label
+                ><input id="aws" type="checkbox" checked /><strong
+                  >Amazon Web Services</strong
+                ><small>Secrets Manager · Accounts and regions</small></label
               >
-            </legend>
-            <div id="awsSettings">
+              <label
+                ><input id="azure" type="checkbox" /><strong
+                  >Microsoft Azure</strong
+                ><small>Key Vault · Public cloud subscriptions</small></label
+              >
+            </div>
+            <div class="profileBar">
+              <div>
+                <strong>Saved scan profiles</strong
+                ><small id="profileHint"
+                  >Open a trusted local profile to restore your settings.</small
+                >
+              </div>
+              <input
+                hidden
+                type="file"
+                id="profileFile"
+                accept=".json"
+              /><button type="button" class="outline" id="openProfile">
+                Open profile
+              </button>
+            </div>
+            <p>
+              Opening a profile makes no cloud requests. Check its scope before
+              running it.
+            </p>
+          </section>
+          <section class="step" hidden>
+            <p>
+              Checks are optional. They contact the selected provider without
+              reading secret values.
+            </p>
+            <fieldset data-cloud="aws">
+              <legend>AWS identity</legend>
               <div class="row">
                 <label
-                  >Account source<select id="mode">
-                    <option value="explicit">Account IDs</option>
-                    <option value="organization">AWS Organizations</option>
-                  </select></label
-                ><label
                   >AWS profile<input
                     id="profile"
                     placeholder="Default credential chain"
                 /></label>
+                <label
+                  >External ID (optional)<input id="external" type="password"
+                /></label>
               </div>
-              <label id="awsIDs"
+              <label
+                >Role ARN template<input
+                  id="role"
+                  placeholder="arn:aws:iam::{{account_id}}:role/SecretCompareRead"
+              /></label>
+              <small
+                >For Organizations or multiple accounts, include {{account_id}}.
+                For one account, leave blank to use your current
+                identity.</small
+              >
+              <button class="link" id="checkAWS" type="button">
+                Check AWS sign-in</button
+              ><output id="awsCheck"></output>
+            </fieldset>
+            <fieldset data-cloud="azure">
+              <legend>Microsoft Entra</legend>
+              <p>
+                Uses the scanner’s default Azure credential chain. Sign in
+                locally with Azure CLI or configure a workload identity.
+              </p>
+              <button class="link" id="checkAzure" type="button">
+                Check Azure sign-in</button
+              ><output id="azureCheck"></output>
+            </fieldset>
+            <small
+              >Sign-in checks do not test role assumption or secret read
+              permissions.</small
+            >
+          </section>
+          <section class="step" hidden>
+            <p>
+              Discover inventory now or enter IDs manually. Discovery uses
+              metadata only.
+            </p>
+            <fieldset data-cloud="aws">
+              <legend>AWS accounts</legend>
+              <label
+                >Account source<select id="mode">
+                  <option value="explicit">Account IDs</option>
+                  <option value="organization">AWS Organizations</option>
+                </select></label
+              >
+              <div id="orgTools" hidden>
+                <button type="button" class="link" id="findAWS">
+                  Discover active accounts
+                </button>
+                <small
+                  >Leave the list blank for all active accounts at scan time, or
+                  specify a subset.</small
+                >
+              </div>
+              <label
                 >Account IDs<input
                   id="accounts"
                   placeholder="111122223333, 444455556666"
               /></label>
-              <label
-                >Role ARN template<input
-                  id="role"
-                  placeholder="arn:aws:iam::{{account_id}}:role/SecretCompareRead" /></label
-              ><small
-                >Leave blank to use the current identity for one account.
-                Organizations requires a template.</small
-              >
-              <div class="row">
-                <label
-                  >External ID (optional)<input
-                    id="external"
-                    type="password" /></label
-                ><label
-                  >Regions<input
-                    id="regions"
-                    disabled
-                    placeholder="us-east-1, eu-west-1"
-                /></label>
-              </div>
-              <label
-                ><input id="all" type="checkbox" checked /> Discover all enabled
-                regions</label
-              >
-              <label
-                ><input id="readonly" type="checkbox" /> Simulate AWS write
-                permissions</label
-              >
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>
-              <label
-                ><input id="azure" type="checkbox" /> Azure Key Vault</label
-              >
-            </legend>
-            <div id="azSettings" hidden>
+              <div id="awsList" class="choices"></div>
+            </fieldset>
+            <fieldset data-cloud="azure">
+              <legend>Azure subscriptions</legend>
+              <button type="button" class="link" id="findAzure">
+                Discover enabled subscriptions
+              </button>
               <label
                 >Subscription IDs and optional vault names<textarea
                   id="subs"
                   rows="3"
                   placeholder="Subscription UUID : vault-one, vault-two"
-                ></textarea></label
-              ><small
-                >One subscription per line. Enter a UUID alone for every visible
+                ></textarea>
+              </label>
+              <small
+                >One subscription per line. A UUID alone includes every visible
                 vault in that subscription.</small
               >
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>Comparison</legend>
+              <div id="azureList" class="choices"></div>
+            </fieldset>
+          </section>
+          <section class="step" hidden>
+            <p>
+              Limit the inventory or keep all available regions and vaults in
+              scope.
+            </p>
+            <fieldset data-cloud="aws">
+              <legend>AWS regions</legend>
+              <label
+                ><input id="all" type="checkbox" checked /> Discover all enabled
+                regions in each account</label
+              >
+              <label
+                >Specific regions<input
+                  id="regions"
+                  placeholder="us-east-1, eu-west-1"
+                  disabled
+              /></label>
+              <label
+                ><input id="readonly" type="checkbox" /> Simulate AWS write
+                permissions</label
+              >
+              <small
+                >IAM simulation checks for write access without making
+                changes.</small
+              >
+            </fieldset>
+            <fieldset data-cloud="azure">
+              <legend>Azure Key Vault</legend>
+              <label>Subscription<select id="vaultSub"></select></label>
+              <label
+                >Vault names<input
+                  id="vaultNames"
+                  placeholder="All visible vaults"
+              /></label>
+              <small
+                >Leave blank to scan every visible vault. Separate names with
+                commas.</small
+              >
+              <button type="button" id="findVaults" class="link">
+                Discover vaults
+              </button>
+              <div id="vaultList" class="choices"></div>
+            </fieldset>
+          </section>
+          <section class="step" hidden>
+            <p>
+              By default the scanner compares whole values exactly across both
+              clouds.
+            </p>
             <div class="row">
               <label
                 >Secret cap<input
-                  id="cap"
                   type="number"
                   min="0"
                   value="0"
+                  id="cap"
+                  required
                 /><small>0 scans everything in scope</small></label
               ><label
-                >Minimum bytes<input id="min" type="number" min="0" value="0"
-              /></label>
+                >Minimum bytes<input
+                  type="number"
+                  min="0"
+                  id="min"
+                  value="0"
+                  required
+                /><small>0 includes all lengths</small></label
+              >
             </div>
-            <label
-              ><input id="fields" type="checkbox" /> Compare individual JSON
-              string values</label
+            <div class="rules">
+              <label
+                ><input type="checkbox" id="fields" /> Compare individual JSON
+                string values<small
+                  >Find matches under different keys in JSON objects.</small
+                ></label
+              >
+              <label
+                ><input type="checkbox" id="normalize" /> Normalize JSON and
+                trailing newlines<small
+                  >Ignore formatting differences when comparing values.</small
+                ></label
+              >
+              <label
+                ><input type="checkbox" id="verify" /> Verify matches by reading
+                them again<small
+                  >Additional reads can increase run time and request
+                  costs.</small
+                ></label
+              >
+            </div>
+          </section>
+          <section class="step" hidden>
+            <p>
+              Review the requested scope. Actual coverage depends on access at
+              scan time.
+            </p>
+            <dl id="review"></dl>
+            <label id="broadScope" hidden
+              ><input type="checkbox" id="approveAll" /><span
+                id="scopeWarning"
+              ></span
+            ></label>
+            <div class="profileBar profileActions">
+              <label
+                >Profile name<input
+                  id="profileName"
+                  maxlength="64"
+                  placeholder="Global audit" /></label
+              ><button class="outline" type="button" id="saveProfile">
+                Save profile</button
+              ><button type="button" class="outline" id="yaml">
+                Export YAML
+              </button>
+            </div>
+            <small
+              >Profiles omit the external ID. YAML includes it. Both contain
+              sensitive inventory details. Keep downloads private.</small
             >
-            <label
-              ><input id="normalize" type="checkbox" /> Normalize JSON and
-              trailing newlines</label
-            >
-            <label
-              ><input id="verify" type="checkbox" /> Verify matches by reading
-              them again</label
-            >
-          </fieldset>
-          <small
-            >The scan reads secret values in the scanner process. Reports
-            include sensitive names and locations. Exported YAML includes any
-            external ID. Keep both files private.</small
-          >
-          <div role="alert" hidden id="formError"></div>
+          </section>
+          <section class="step" hidden>
+            <p id="phase" role="status">
+              Discovering scope and checking access…
+            </p>
+            <progress id="meter" aria-label="Completed vaults"></progress>
+            <div id="liveCounts"></div>
+            <p>
+              Counts reflect completed targets. Final coverage includes
+              verification failures.
+            </p>
+          </section>
+          <div id="formError" role="alert" hidden></div>
+          <output id="feedback" aria-live="polite"></output>
         </div>
         <div class="formfoot">
-          <button type="button" class="outline" id="yaml">Save config</button
-          ><button type="button" id="cancel" hidden>Cancel scan</button
-          ><button type="submit" id="start" class="solid">Run scan</button>
+          <button type="button" id="back">← Back</button
+          ><button type="button" id="resetWizard" class="link">
+            Start over
+          </button>
+          <button type="button" class="outline" id="cancel" hidden>
+            Cancel scan
+          </button>
+          <button type="submit" id="start" class="solid">Continue →</button>
         </div>
       </form>
     </dialog>

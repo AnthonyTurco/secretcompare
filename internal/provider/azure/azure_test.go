@@ -113,3 +113,41 @@ func TestSubscriptionPaging(t *testing.T) {
 		t.Fatal(v, err)
 	}
 }
+
+type subPages struct {
+	fakeARM
+	next string
+}
+
+func (f *subPages) Do(r *http.Request) (*http.Response, error) {
+	f.calls++
+	if r.URL.Host != "management.azure.com" || r.Method != "GET" {
+		return nil, errors.New("unexpected endpoint")
+	}
+	body := `{"value":[{"subscriptionId":"01234567-1234-1234-1234-012345678901","state":"Disabled"}],"nextLink":"` + f.next + `"}`
+	if f.calls == 2 {
+		body = `{"value":[{"subscriptionId":"01234567-1234-1234-1234-012345678902","state":"Enabled"}]}`
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+func TestDiscoverSubscriptions(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		f := &subPages{next: "https://management.azure.com/subscriptions?next=1"}
+		if !ok {
+			f.next = "https://example.invalid/subscriptions"
+		}
+		opts := &arm.ClientOptions{}
+		opts.Transport = f
+		c, err := arm.NewClient("secretcompare", "v1.0.0", f, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := subscriptions(context.Background(), c.Pipeline())
+		if ok && (err != nil || len(ids) != 1 || ids[0] != "01234567-1234-1234-1234-012345678902") {
+			t.Fatal(ids, err)
+		}
+		if !ok && (err == nil || f.calls != 1) {
+			t.Fatal("unsafe pagination", err)
+		}
+	}
+}

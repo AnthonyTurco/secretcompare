@@ -28,6 +28,8 @@ type Target struct {
 
 // Options controls scanning behaviour.
 type Options struct {
+	// Completed may run concurrently, once per completed target.
+	Completed          func(VaultResult)
 	VaultsInFlight     int
 	MaxSecretsPerVault int
 	// MaxSecrets limits first-pass references across all vaults. Retries,
@@ -86,6 +88,9 @@ func Run(ctx context.Context, targets []Target, eng *engine.Engine, h *hasher.Ha
 			defer wg.Done()
 			defer func() { <-sem }()
 			results[i] = scanVault(ctx, t, eng, h, opt, budget)
+			if opt.Completed != nil {
+				opt.Completed(results[i])
+			}
 		}(i, t)
 	}
 	wg.Wait()

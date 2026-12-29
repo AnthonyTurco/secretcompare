@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/keyvault/armkeyvault"
@@ -95,6 +96,11 @@ func inventory(ctx context.Context, client *armkeyvault.VaultsClient, sub config
 	return vaults, nil
 }
 
+// Disable automatic resource provider registration to keep inventory read-only.
+func inventoryOptions() *arm.ClientOptions {
+	return &arm.ClientOptions{DisableRPRegistration: true}
+}
+
 // Targets isolates inaccessible subscriptions and explicitly missing vaults.
 func Targets(ctx context.Context, subs []config.AzureSubscription, parallel int) []scan.Target {
 	if len(subs) == 0 {
@@ -108,7 +114,7 @@ func Targets(ctx context.Context, subs []config.AzureSubscription, parallel int)
 		if err != nil {
 			failure = errors.New("Azure credentials unavailable")
 		} else {
-			client, e := armkeyvault.NewVaultsClient(s.ID, cred, nil)
+			client, e := armkeyvault.NewVaultsClient(s.ID, cred, inventoryOptions())
 			if e != nil {
 				failure = errors.New("Azure inventory client unavailable")
 			} else {

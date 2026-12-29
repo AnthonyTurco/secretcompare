@@ -16,7 +16,7 @@ func TestConsoleScanBoundary(t *testing.T) {
 	const host = "127.0.0.1:4321"
 	const body = `{"config":{"accounts":[{"account_id":"111122223333"}],"azure":[{"subscription_id":"01234567-1234-1234-1234-012345678901"}]},"allRegions":true,"jsonFields":true,"verify":true,"minLength":12}`
 	calls := 0
-	h := handler(host, "session", func(ctx context.Context, raw []byte, args []string) ([]byte, error) {
+	h := handler(host, "session", func(ctx context.Context, raw []byte, args []string, _ updates) ([]byte, error) {
 		calls++
 		if strings.Join(args, " ") != "--config - --format json --fail-on-incomplete" {
 			t.Fatal(args)
@@ -49,7 +49,9 @@ func TestConsoleScanBoundary(t *testing.T) {
 	}
 }
 func TestConsoleErrorRedaction(t *testing.T) {
-	h := handler("localhost", "s", func(context.Context, []byte, []string) ([]byte, error) { return nil, errors.New("PRIVATE_MARKER") })
+	h := handler("localhost", "s", func(context.Context, []byte, []string, updates) ([]byte, error) {
+		return nil, errors.New("PRIVATE_MARKER")
+	})
 	r := httptest.NewRequest("POST", "http://localhost/api/scan", strings.NewReader(`{"config":{"accounts":[{"account_id":"111122223333"}]},"allRegions":true}`))
 	r.Header.Set("X-Session", "s")
 	r.Header.Set("Origin", "http://localhost")
@@ -57,5 +59,42 @@ func TestConsoleErrorRedaction(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 422 || strings.Contains(w.Body.String(), "PRIVATE_MARKER") {
 		t.Fatal("unsafe error handling")
+	}
+}
+
+func TestProtectedDiscovery(t *testing.T) {
+	h := handler("localhost", "s", nil)
+	for _, tc := range []struct {
+		key    string
+		status int
+	}{{"", 403}, {"s", 422}} {
+		r := httptest.NewRequest("POST", "http://localhost/api/discover", strings.NewReader(`{"kind":"PRIVATE_MARKER"}`))
+		r.Header.Set("Origin", "http://localhost")
+		r.Header.Set("X-Session", tc.key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status || strings.Contains(w.Body.String(), "PRIVATE_MARKER") {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+}
+
+func TestStreamCountersAndReport(t *testing.T) {
+	h := handler("localhost", "s", func(_ context.Context, raw []byte, args []string, emit updates) ([]byte, error) {
+		if args[len(args)-1] != "--progress" {
+			t.Fatal("progress disabled")
+		}
+		readProgress(strings.NewReader("sensitive detail\nSC_PROGRESS 1 3 4 1 0\nSC_PROGRESS invalid\n"), emit)
+		return []byte(`{"findings":[]}`), nil
+	})
+	r := httptest.NewRequest("POST", "http://localhost/api/scan", strings.NewReader(`{"config":{"accounts":[{"account_id":"111122223333"}]},"allRegions":true}`))
+	r.Header.Set("Origin", "http://localhost")
+	r.Header.Set("X-Session", "s")
+	r.Header.Set("Accept", "application/x-ndjson")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if !w.Flushed || len(lines) != 2 || lines[0] != `{"Done":1,"Total":3,"Scanned":4,"Gaps":1,"Verifying":0}` || lines[1] != `{"Report":{"findings":[]}}` {
+		t.Fatal(w.Body)
 	}
 }

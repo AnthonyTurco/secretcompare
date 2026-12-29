@@ -23,6 +23,8 @@ type AzureSubscription struct {
 var subscriptionRE = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var vaultNameRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,22}[a-z0-9]$")
 
+func ValidSubscriptionID(id string) bool { return subscriptionRE.MatchString(id) }
+
 func ValidVaultName(s string) bool { return vaultNameRE.MatchString(s) && !strings.Contains(s, "--") }
 
 type Config struct {
@@ -174,7 +176,7 @@ func (c *Config) applyDefaults() error {
 	for i := range c.Azure {
 		sub := &c.Azure[i]
 		sub.ID = strings.ToLower(sub.ID)
-		if !subscriptionRE.MatchString(sub.ID) || seenSubs[sub.ID] {
+		if !ValidSubscriptionID(sub.ID) || seenSubs[sub.ID] {
 			return fmt.Errorf("azure[%d]: expected a unique subscription UUID", i)
 		}
 		seenSubs[sub.ID] = true

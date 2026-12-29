@@ -1,6 +1,7 @@
 # Real credentials and external IDs never belong in the repo.
 vaults.yaml
 *.local.yaml
+*.scan-profile.json
 
 # Reports list secret names and account topology; treat as sensitive.
 *.report.json

@@ -1,0 +1,230 @@
+// Optional end-to-end test. Run from the repo root with a built ./secretcompare,
+// playwright-core available to Node, and Chrome installed (or CHROME_PATH).
+const { chromium } = require("playwright-core"),
+  cp = require("child_process"),
+  fs = require("fs"),
+  assert = require("assert");
+(async () => {
+  const tmp = fs.mkdtempSync(
+    require("node:path").join(require("node:os").tmpdir(), "secretcompare-ui-"),
+  );
+  const mock = require("http").createServer((req, res) => {
+    const action = req.headers["x-amz-target"] || "";
+    if (!action) {
+      res.setHeader("Content-Type", "text/xml");
+      return res.end(
+        "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>",
+      );
+    }
+    if (action.endsWith("ListSecrets"))
+      return res.end(
+        JSON.stringify({ SecretList: [{ Name: "one" }, { Name: "two" }] }),
+      );
+    setTimeout(
+      () =>
+        res.end(
+          JSON.stringify({
+            SecretValues: ["one", "two"].map((Name) => ({
+              Name,
+              SecretString: "NEVER_IN_BROWSER",
+            })),
+          }),
+        ),
+      1100,
+    );
+  });
+  await new Promise((r) => mock.listen(0, "127.0.0.1", r));
+  const app = cp.spawn("./secretcompare", ["--gui"], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: tmp,
+      AWS_EC2_METADATA_DISABLED: "true",
+      AWS_ACCESS_KEY_ID: "fixture",
+      AWS_SECRET_ACCESS_KEY: "fixture",
+      AWS_ENDPOINT_URL: "http://127.0.0.1:" + mock.address().port,
+    },
+  });
+  let browser;
+  try {
+    const url = await new Promise((res) =>
+      app.stdout.on("data", (d) => res(d.toString().match(/http:\/\/\S+/)[0])),
+    );
+    browser = await chromium.launch({
+      ...(process.env.CHROME_PATH
+        ? { executablePath: process.env.CHROME_PATH }
+        : { channel: "chrome" }),
+      headless: true,
+    });
+    const p = await browser.newPage({
+      viewport: { width: 1380, height: 1290 },
+    });
+    p.setDefaultTimeout(7000);
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    await p.goto(url);
+    await p.waitForSelector(".group");
+    const [guide] = await Promise.all([
+      p.waitForEvent("popup"),
+      p.click(".brand a"),
+    ]);
+    await guide.waitForLoadState();
+    assert(
+      await guide.evaluate(
+        () =>
+          document.images.length === 8 &&
+          [...document.images].every((i) => i.naturalWidth > 0),
+      ),
+    );
+    await guide.close();
+    const id = "01234567-1234-1234-1234-012345678901";
+    await p.route("**/api/discover", async (route) => {
+      const kind = route.request().postDataJSON().kind;
+      if (kind === "aws") return route.continue();
+      return route.fulfill({
+        json: {
+          items: {
+            azure: [],
+            accounts: ["111122223333", "444455556666"],
+            subscriptions: [id],
+            vaults: ["analytics-prod", "payments-prod"],
+          }[kind],
+        },
+      });
+    });
+    const click = async (id) => p.click("#" + id);
+    const next = async () => click("start");
+    await p.evaluate(() => document.fonts.ready);
+    const download = async (id, file) => {
+      const [d] = await Promise.all([p.waitForEvent("download"), click(id)]);
+      await d.saveAs(file);
+      return fs.readFileSync(file, "utf8");
+    };
+    await click("new");
+    await p.check("#azure");
+    await next();
+    await p.fill("#role", "arn:aws:iam::{{account_id}}:role/SecretCompareRead");
+    await click("checkAWS");
+    await p.waitForFunction(() =>
+      document.querySelector("#awsCheck").textContent.includes("123456789012"),
+    );
+    await click("checkAzure");
+    await p.waitForSelector("#azureCheck:not(:empty)");
+    await p.fill("#external", "PRIVATE_EXTERNAL");
+    await next();
+    await p.selectOption("#mode", "organization");
+    await click("findAWS");
+    await p.waitForSelector("#awsList input");
+    await click("findAzure");
+    await p.check("#azureList input");
+    await next();
+    await click("findVaults");
+    await p.check("#vaultList label:last-child input");
+    await next();
+    await p.check("#fields");
+    await p.check("#verify");
+    await next();
+    await p.waitForSelector("#review dt");
+    await p.fill("#profileName", "Global audit");
+    await next();
+    await p.waitForSelector("#formError");
+    assert((await p.textContent("#formError")).includes("Confirm"));
+    await p.click("#back");
+    await next();
+    await p.waitForSelector("#review dt");
+    await p.check("#approveAll");
+    await p.click("#wizardTitle");
+    const aligned = async (mobile) => {
+      const [field, save, yaml] = await p.evaluate(() =>
+        ["profileName", "saveProfile", "yaml"].map((id) =>
+          document.getElementById(id).getBoundingClientRect().toJSON(),
+        ),
+      );
+
+      assert.equal(save.top, yaml.top);
+      assert.equal(save.height, 40);
+      assert.equal(yaml.height, 40);
+      assert.equal(field.height, 40);
+      if (mobile) {
+        assert(save.top > field.bottom);
+        assert.equal(save.width, yaml.width);
+      } else assert.equal(save.top, field.top);
+    };
+    await aligned(false);
+    const prof = await download("saveProfile", tmp + "/saved.json");
+    assert(!prof.includes("PRIVATE_EXTERNAL"));
+    assert(!prof.includes("external"));
+    const yaml = await download("yaml", tmp + "/export.yaml");
+    assert(
+      yaml.includes("PRIVATE_EXTERNAL") &&
+        yaml.includes("payments-prod") &&
+        !yaml.includes("analytics-prod"),
+    );
+    await click("close");
+    await p.goto(url);
+    await click("configure");
+    await p.setInputFiles("#profileFile", tmp + "/saved.json");
+    await p.waitForFunction(() =>
+      document.querySelector("#profileHint").textContent.includes("Loaded"),
+    );
+    assert(await p.isChecked("#azure"));
+    assert.equal(await p.inputValue("#external"), "");
+    for (let i = 0; i < 5; i++) await next();
+    await p.waitForSelector("#review dt");
+    assert((await p.textContent("#review")).includes("payments-prod"));
+    await click("resetWizard");
+    await next();
+    await next();
+    await next();
+    await p.waitForSelector("#formError");
+    await p.fill("#accounts", "123456789012");
+    await next();
+    await p.uncheck("#all");
+    await p.fill("#regions", "us-east-1");
+    await next();
+    await next();
+    await p.waitForSelector("#review dt");
+    await next();
+    await p.waitForSelector("#liveCounts:not(:empty)");
+    await click("cancel");
+    await p.waitForSelector("#formError");
+    assert((await p.textContent("#formError")).includes("Cancelled"));
+    const [r] = await Promise.all([
+      p.waitForResponse((r) => r.url().endsWith("/api/scan")),
+      next(),
+    ]);
+    const data = await r.text();
+    assert(!data.includes("NEVER_IN_BROWSER"));
+    assert(data.includes('"Done":1'));
+    assert(data.includes('"Report"'));
+    await p.waitForSelector("#setup", { state: "hidden" });
+    assert.equal(await p.locator(".group").count(), 1);
+    await p.setViewportSize({ width: 375, height: 720 });
+    await click("new");
+    await p.check("#azure");
+    for (let i = 0; i < 6; i++) {
+      assert(
+        await p.evaluate(
+          () =>
+            document.querySelector("#stage").scrollWidth <=
+            document.querySelector("#stage").clientWidth + 2,
+        ),
+        "mobile width step " + i,
+      );
+      if (i === 2) await p.fill("#subs", id);
+      if (i < 5) await next();
+    }
+    await p.waitForSelector("#review dt");
+    await p.locator("#yaml").scrollIntoViewIfNeeded();
+    await aligned(true);
+    assert.deepEqual(errors, []);
+    console.log("Wizard checks passed");
+  } finally {
+    app.kill();
+    mock.close();
+    if (browser) await browser.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

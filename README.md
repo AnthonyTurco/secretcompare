@@ -45,7 +45,23 @@ go build -o secretcompare ./cmd/secretcompare
 Keep the link private and stop the server with Ctrl+C. The initial data is
 synthetic. Opening the console makes no cloud requests. Choose **New scan**
 for AWS Organizations, individual accounts and Azure subscriptions.
-**Save config** exports reusable YAML, including comparison and region settings.
+Open **Help guide** in the console or [read the illustrated eight-step guide](output/pdf/Secret-Compare-Guide.pdf).
+
+1. Choose AWS, Azure or both. Use **Open profile** for a saved setup.
+2. Optionally check the AWS base account or acquire an Azure management token.
+   Target role and secret access are checked during a scan.
+3. Enter IDs or discover active AWS Organizations accounts and enabled Azure
+   subscriptions. Limit regions and discover vaults by subscription.
+4. Select comparison rules. Review the scope before clicking **Run scan**.
+   Confirm any unrestricted Organizations or Azure vault selection.
+5. Monitor processed vaults, scanned secrets and coverage gaps. Cancelling keeps
+   the previous report. The dashboard opens automatically on completion.
+
+**Save profile** downloads a named `.scan-profile.json` file for the GUI.
+It omits the external ID and credentials. Re-enter any external ID after loading.
+**Export YAML** downloads a CLI configuration including the external ID.
+Protect both files because they identify cloud resources.
+
 Use an authenticated AWS profile or run the CLI for interactive MFA and import
 its full JSON report. The console accepts no MFA commands.
 
@@ -319,6 +335,7 @@ output; it never changes what is scanned.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--gui` | off | Start the local graphical console |
+| `--progress` | off | Emit aggregate scan counters on stderr for the console |
 | `--config` | `vaults.yaml` | Account nomination file |
 | `--format` | `table` | `table`, `json` or `csv` |
 | `--out` | stdout | Write the report to a file, mode `0600` |
