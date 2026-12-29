@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"golang.org/x/term"
 
@@ -207,9 +208,13 @@ func run(args []string) int {
 		StableIDs:  *stableIDs,
 	})
 
-	// Resolve identity per account once, not once per vault.
+	// Reuse the credentials that passed the account check across regions.
 	type key struct{ account, profile, role, external, device string }
-	probes := make(map[key]error)
+	type probe struct {
+		cfg aws.Config
+		err error
+	}
+	probes := make(map[key]probe)
 	var roResults []readonly.Result
 	var targets []scan.Target
 	for _, v := range vaults {
@@ -220,49 +225,37 @@ func run(args []string) int {
 			Region:    v.Region,
 		}}
 
-		acfg, err := idm.For(ctx, identity.Request{
-			Profile:    v.Profile,
-			RoleARN:    v.RoleARN,
-			ExternalID: v.ExternalID,
-			Region:     v.Region,
-			MFASerial:  v.MFASerial,
-		})
-		if err != nil {
-			t.Err = safeIdentity(err)
-			targets = append(targets, t)
-			continue
-		}
-
 		profileName := v.Profile
 		if profileName == "" {
 			profileName = cfg.Identity.Profile
 		}
 		k := key{v.AccountID, profileName, v.RoleARN, v.ExternalID, v.MFASerial}
-		if probeErr, checked := probes[k]; checked {
-			if probeErr != nil {
-				t.Err = probeErr
-				targets = append(targets, t)
-				continue
+		checked, ok := probes[k]
+		if !ok {
+			acfg, err := idm.For(ctx, identity.Request{Profile: v.Profile, RoleARN: v.RoleARN, ExternalID: v.ExternalID, Region: v.Region, MFASerial: v.MFASerial})
+			if err == nil {
+				err = identity.Probe(ctx, acfg, v.AccountID, v.RoleARN)
 			}
-		} else {
-			perr := identity.Probe(ctx, acfg, v.AccountID, v.RoleARN)
-			if perr != nil {
-				perr = safeIdentity(perr)
+			if err != nil {
+				err = safeIdentity(err)
 			}
-			probes[k] = perr
-			if *assertRO && perr != nil {
-				roResults = append(roResults, readonly.Result{AccountID: v.AccountID, Note: perr.Error()})
-			}
-			if *assertRO && perr == nil {
-				roResults = append(roResults, readonly.Check(ctx, acfg, v.AccountID, v.RoleARN))
-			}
-			if perr != nil {
-				t.Err = perr
-				targets = append(targets, t)
-				continue
+			checked = probe{acfg, err}
+			probes[k] = checked
+			if *assertRO {
+				if err != nil {
+					roResults = append(roResults, readonly.Result{AccountID: v.AccountID, Note: err.Error()})
+				} else {
+					roResults = append(roResults, readonly.Check(ctx, acfg, v.AccountID, v.RoleARN))
+				}
 			}
 		}
-
+		if checked.err != nil {
+			t.Err = checked.err
+			targets = append(targets, t)
+			continue
+		}
+		acfg := checked.cfg
+		acfg.Region = v.Region
 		t.Prov = awsprovider.New(acfg, v.IncludePrefixes, v.ExcludePrefixes, cfg.Run.VersionStage, cfg.Run.RequestsPerVault)
 		targets = append(targets, t)
 	}
@@ -304,6 +297,9 @@ func run(args []string) int {
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
+	if ctx.Err() != nil {
+		doc.Meta.Incomplete = true
+	}
 	if *debug {
 		for _, c := range coverage {
 			if c.Skipped > 0 || c.Status != "ok" || c.RegionFallback || c.Truncated {

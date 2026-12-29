@@ -464,7 +464,7 @@ func (p *mfaSessionProvider) untilNextWindow() time.Duration {
 	if wait < time.Second {
 		wait = time.Second
 	}
-	return wait
+	return min(wait, totpWindow)
 }
 
 // isMFACodeRefusal reports whether STS refused the code itself.
@@ -488,7 +488,7 @@ func (m *Manager) effectiveDuration(ctx context.Context, base aws.Config) time.D
 		// Let the assume call surface the credential problem itself.
 		return m.duration
 	}
-	if creds.CanExpire && m.duration > maxChainedDuration {
+	if (creds.CanExpire || creds.SessionToken != "") && m.duration > maxChainedDuration {
 		return maxChainedDuration
 	}
 	return m.duration

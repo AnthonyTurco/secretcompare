@@ -174,7 +174,9 @@ func renderTable(w io.Writer, doc Document) {
 	fmt.Fprintf(w, "Accounts %d   Vaults %d   Secrets scanned %s   skipped %s   suppressed %d\n\n",
 		m.Accounts, m.Vaults, num(m.SecretsScanned), num(m.SecretsSkipped), m.Suppressed)
 
-	if len(doc.Findings) == 0 {
+	if len(doc.Findings) == 0 && m.Incomplete {
+		fmt.Fprintln(w, "No matches observed in the scanned subset. Coverage is incomplete.")
+	} else if len(doc.Findings) == 0 {
 		fmt.Fprintln(w, "No findings: no two secrets share a value under the current filters.")
 	} else {
 		fmt.Fprintf(w, "FINDINGS (%d)\n", len(doc.Findings))

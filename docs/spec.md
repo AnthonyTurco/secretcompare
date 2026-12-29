@@ -271,7 +271,7 @@ Discovery never implies access: an account discovered but lacking the role is a 
   must be updated by hand, so granting the permission is preferred.
 - **FR-4 Retrieval.** Prefer `BatchGetSecretValue` (up to 20 secrets per call); fall back to
   per-secret `GetSecretValue`. `BatchGetSecretValue` is itself paginated and is followed to
-  exhaustion, so a chunk is never partially read. A batch call that fails outright is remembered:
+  exhaustion, so a chunk is never partially read. A batch permission denial is remembered:
   later chunks go straight to individual reads instead of repeating the failing call.
   `AWSCURRENT` only by default; because the batch call cannot select a version, `--version-stage`
   forces the per-secret path.

@@ -627,3 +627,10 @@ func TestSessionNameIsSTSValid(t *testing.T) {
 		t.Errorf("plain prefix joined with '-': got %q", got)
 	}
 }
+
+func TestMFARetryAtWindowBoundary(t *testing.T) {
+	p := mfaSessionProvider{now: func() time.Time { return time.Unix(1700000010, 0) }}
+	if got := p.untilNextWindow(); got != 30*time.Second {
+		t.Fatalf("wait %v", got)
+	}
+}
