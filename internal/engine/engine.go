@@ -85,16 +85,21 @@ type Bucket struct {
 	Members        []Location     `json:"members"`
 	// Verified is true when the members were re-read and byte-compared.
 	Verified bool `json:"verified"`
+	// Unverified counts members that could not be re-read and were therefore
+	// excluded from this bucket during verification.
+	Unverified int `json:"unverified,omitempty"`
 
 	stableID string
 }
 
 // Config controls noise filtering and identifier behaviour.
 type Config struct {
-	MinLength  int
+	// MinLength suppresses values shorter than this many bytes.
+	MinLength int
+	// MinEntropy suppresses values below this Shannon entropy in bits/byte.
 	MinEntropy float64
-	StableIDs  bool
-	MaxSecrets int
+	// StableIDs labels buckets with unkeyed digests, for cross-run tracking.
+	StableIDs bool
 }
 
 // Row is what callers add to the table: a digest, its length, the location, and
@@ -142,12 +147,9 @@ func (e *Engine) Add(row Row) bool {
 	defer e.mu.Unlock()
 
 	e.added++
-	if e.cfg.MaxSecrets > 0 && e.added > e.cfg.MaxSecrets {
-		// Callers enforce the cap before fetching; this is belt and braces.
-		e.suppressed++
-		return false
-	}
-	if row.Length < e.cfg.MinLength {
+	// An empty secret has no value to compare, and every empty secret hashes
+	// alike, so without this the report would be full of findings about nothing.
+	if row.Length == 0 || row.Length < e.cfg.MinLength {
 		e.suppressed++
 		return false
 	}
@@ -227,16 +229,26 @@ func (e *Engine) Findings(only Classification) []Bucket {
 }
 
 func classify(members []entry) Classification {
+	locs := make([]Location, len(members))
+	for i := range members {
+		locs[i] = members[i].loc
+	}
+	return Classify(locs)
+}
+
+// Classify returns the widest spread of a member list: a bucket is only as
+// narrow as its members allow.
+func Classify(members []Location) Classification {
 	accounts := make(map[string]struct{}, len(members))
-	regions := make(map[string]struct{}, len(members))
+	vaults := make(map[string]struct{}, len(members))
 	for _, m := range members {
-		accounts[m.loc.AccountID] = struct{}{}
-		regions[m.loc.VaultID] = struct{}{}
+		accounts[m.AccountID] = struct{}{}
+		vaults[m.VaultID] = struct{}{}
 	}
 	switch {
 	case len(accounts) > 1:
 		return CrossAccount
-	case len(regions) > 1:
+	case len(vaults) > 1:
 		return CrossRegion
 	default:
 		return SameVault

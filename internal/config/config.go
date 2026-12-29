@@ -161,6 +161,10 @@ func (c *Config) applyDefaults() error {
 		return fmt.Errorf("discovery.mode %q: must be explicit or organization", c.Discovery.Mode)
 	}
 
+	if c.Discovery.Mode == "organization" && !strings.Contains(c.Discovery.RoleARNTemplate, "{{account_id}}") {
+		return fmt.Errorf("discovery.role_arn_template %q must contain {{account_id}}: without it every account is given the same role", c.Discovery.RoleARNTemplate)
+	}
+
 	if c.MFA.Mode == "" {
 		c.MFA.Mode = "auto"
 	}

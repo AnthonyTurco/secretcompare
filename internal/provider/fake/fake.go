@@ -4,6 +4,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/anthonyturco/secretcompare/internal/provider"
 )
@@ -22,8 +23,28 @@ type Provider struct {
 	Deny map[string]string
 	// FailList forces List to fail, simulating an unreachable account.
 	FailList error
+	// FetchErr forces every Fetch to fail wholesale.
+	FetchErr error
+	// Hook, when set, supplies the value for a fetch and may return different
+	// values on later calls. The verify pass tests rely on that.
+	// call counts fetches of that name, starting at 1.
+	Hook func(call int, name string) ([]byte, bool)
+
+	mu    sync.Mutex
+	calls map[string]int
+
 	Batch    int
 	Parallel int
+}
+
+func (p *Provider) bump(name string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.calls == nil {
+		p.calls = map[string]int{}
+	}
+	p.calls[name]++
+	return p.calls[name]
 }
 
 // Name implements provider.Provider.
@@ -65,6 +86,9 @@ func (p *Provider) List(ctx context.Context, v provider.Vault) ([]provider.Secre
 
 // Fetch implements provider.Provider.
 func (p *Provider) Fetch(ctx context.Context, v provider.Vault, refs []provider.SecretRef) ([]provider.SecretValue, []provider.Skip, error) {
+	if p.FetchErr != nil {
+		return nil, nil, p.FetchErr
+	}
 	if len(refs) > p.BatchSize() {
 		return nil, nil, fmt.Errorf("batch too large: %d > %d", len(refs), p.BatchSize())
 	}
@@ -85,10 +109,19 @@ func (p *Provider) Fetch(ctx context.Context, v provider.Vault, refs []provider.
 			skips = append(skips, provider.Skip{VaultID: v.ID, SecretName: r.Name, Reason: "NotFound"})
 			continue
 		}
+		value := s.Value
+		if p.Hook != nil {
+			var present bool
+			value, present = p.Hook(p.bump(r.Name), r.Name)
+			if !present {
+				skips = append(skips, provider.Skip{VaultID: v.ID, SecretName: r.Name, Reason: "Unreadable"})
+				continue
+			}
+		}
 		values = append(values, provider.SecretValue{
 			Ref:          r,
 			VersionStage: "AWSCURRENT",
-			Value:        s.Value,
+			Value:        value,
 		})
 	}
 	return values, skips, nil

@@ -145,7 +145,8 @@ Four sources:
 captures its options once at construction, which would freeze a TOTP code at
 startup and send a stale one on every refresh, so this tool calls `AssumeRole`
 directly instead. Prompted codes are cached for 20 seconds so a multi-account run
-does not ask once per account.
+does not ask once per account. A command's stderr never contaminates the code;
+if the command fails, one truncated line of its stderr is shown to explain why.
 
 Per-account overrides work in both directions:
 
@@ -233,8 +234,8 @@ output; it never changes what is scanned.
 | `--stable-ids` | off | Unkeyed digests, trackable across runs (leaks to dictionary attack) |
 | `--verify` | off | Re-read matches and byte-compare, proving them |
 | `--assert-read-only` | off | Ask IAM per account whether any write is allowed |
-| `--fail-on-incomplete` | off | Exit `2` if any vault was skipped or truncated |
-| `--max-secrets` | config | Global cap |
+| `--fail-on-incomplete` | off | Exit `2` if any vault was skipped, truncated, or had unread secrets |
+| `--max-secrets` | config | Global cap, enforced before each fetch |
 | `--max-secrets-per-vault` | config | Per-vault cap |
 | `--all-regions` | off | Scan every known region |
 | `--concurrency` | `8` | Vaults scanned in parallel |
@@ -243,6 +244,23 @@ output; it never changes what is scanned.
 | `--profile` | default chain | Base identity profile |
 | `--mfa-serial` | config | MFA device ARN; overrides `mfa.serial` |
 | `--debug` | off | Per-vault skip detail on stderr |
+
+## What counts as complete
+
+A run is **incomplete** when any vault was skipped, errored, truncated, or had
+secrets it could not read. An unread secret is a comparison that never happened,
+so the report says `COVERAGE INCOMPLETE` and `--fail-on-incomplete` exits `2`.
+An empty-valued secret is never compared: it has no value, and every empty value
+hashes alike.
+
+`--max-secrets` is enforced **before** each fetch. Hitting it stops further API
+calls and marks the affected vaults `truncated` with the reason, so a capped run
+can never look like a complete one.
+
+With `--verify`, a matched bucket is re-read and byte-compared. It may split into
+pieces that are re-classified from the members each piece actually has, and any
+member that could not be re-read is counted on the finding rather than silently
+dropped. If nothing could be re-read, the finding is kept and marked unverified.
 
 ## Known limits
 

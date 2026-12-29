@@ -182,3 +182,17 @@ func TestMFAModeValidation(t *testing.T) {
 		t.Errorf("valid MFA config rejected: %v", err)
 	}
 }
+
+func TestOrganizationTemplateNeedsPlaceholder(t *testing.T) {
+	c := baseConfig()
+	c.Discovery.Mode = "organization"
+	c.Discovery.RoleARNTemplate = "arn:aws:iam::111122223333:role/SecretCompareRead"
+	if err := c.applyDefaults(); err == nil {
+		t.Fatal("want an error: without {{account_id}} every account gets the same, wrong role")
+	}
+
+	c.Discovery.RoleARNTemplate = "arn:aws:iam::{{account_id}}:role/SecretCompareRead"
+	if err := c.applyDefaults(); err != nil {
+		t.Errorf("valid template rejected: %v", err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,215 @@ func TestJSONRoundTrips(t *testing.T) {
 	}
 	if back.Meta.RunID != "r" {
 		t.Errorf("meta.run_id = %q", back.Meta.RunID)
+	}
+}
+
+// --- review fixes -----------------------------------------------------------
+
+func sumScanned(cov []scan.VaultResult) int {
+	n := 0
+	for _, c := range cov {
+		n += c.Scanned
+	}
+	return n
+}
+
+// The global cap must stop fetching, not fetch everything and discard. Before
+// the fix it ran after the API call, so a "capped" run paid for every secret and
+// then silently produced a partial comparison.
+func TestGlobalCapStopsFetching(t *testing.T) {
+	a, b := vault("111122223333", "us-east-1"), vault("444455556666", "us-west-2")
+	four := func(prefix string) []fake.Secret {
+		var s []fake.Secret
+		for i := 0; i < 4; i++ {
+			s = append(s, fake.Secret{Name: prefix + string(rune('0'+i)), Value: []byte(sharedPassword)})
+		}
+		return s
+	}
+	targets := []scan.Target{
+		{Vault: a, Prov: &fake.Provider{Vault: a, Secrets: four("a"), Batch: 2}},
+		{Vault: b, Prov: &fake.Provider{Vault: b, Secrets: four("b"), Batch: 2}},
+	}
+
+	_, cov, _ := build(t, targets, scan.Options{VaultsInFlight: 4, MaxSecrets: 5})
+
+	if got := sumScanned(cov); got != 5 {
+		t.Fatalf("scanned = %d, want exactly the 5 the cap allows", got)
+	}
+	truncated := 0
+	for _, c := range cov {
+		if c.Truncated {
+			truncated++
+			if c.Note == "" {
+				t.Errorf("vault %s is truncated with no explanation", c.VaultID)
+			}
+		}
+	}
+	if truncated == 0 {
+		t.Error("a capped run must mark the affected vaults as truncated")
+	}
+}
+
+func TestUnlimitedCapScansEverything(t *testing.T) {
+	a := vault("111122223333", "us-east-1")
+	var secrets []fake.Secret
+	for i := 0; i < 9; i++ {
+		secrets = append(secrets, fake.Secret{Name: string(rune('a' + i)), Value: []byte(sharedPassword)})
+	}
+	_, cov, _ := build(t, []scan.Target{{Vault: a, Prov: &fake.Provider{Vault: a, Secrets: secrets, Batch: 2}}}, scan.Options{VaultsInFlight: 1})
+	if got := sumScanned(cov); got != 9 {
+		t.Fatalf("scanned = %d, want 9", got)
+	}
+	if cov[0].Truncated {
+		t.Error("vault marked truncated without a cap")
+	}
+}
+
+// A chunk that fails wholesale was counted as both scanned and skipped, which
+// overstated coverage.
+func TestFailedChunkIsNotScanned(t *testing.T) {
+	a := vault("111122223333", "us-east-1")
+	p := &fake.Provider{
+		Vault:    a,
+		Secrets:  []fake.Secret{{Name: "x"}, {Name: "y"}},
+		FetchErr: errors.New("boom"),
+	}
+	_, cov, _ := build(t, []scan.Target{{Vault: a, Prov: p}}, scan.Options{VaultsInFlight: 1})
+
+	if cov[0].Scanned != 0 {
+		t.Errorf("scanned = %d, want 0: nothing was read", cov[0].Scanned)
+	}
+	if cov[0].Skipped != 2 {
+		t.Errorf("skipped = %d, want 2", cov[0].Skipped)
+	}
+}
+
+// Verify splits a bucket on re-read. A member that becomes unreadable narrows
+// the remainder, and the classification must be recomputed from the members
+// that are left, not inherited from the parent.
+func TestVerifyReclassifiesSplitBucket(t *testing.T) {
+	a, b := vault("111122223333", "us-east-1"), vault("444455556666", "us-west-2")
+	shared := []byte(sharedPassword)
+	pa := &fake.Provider{Vault: a, Secrets: []fake.Secret{{Name: "a1", Value: shared}, {Name: "a2", Value: shared}}}
+	pb := &fake.Provider{Vault: b, Secrets: []fake.Secret{{Name: "b1", Value: shared}}}
+	// b1 is readable once, then unreadable on the verification pass.
+	pb.Hook = func(call int, name string) ([]byte, bool) { return shared, call == 1 }
+
+	targets := []scan.Target{{Vault: a, Prov: pa}, {Vault: b, Prov: pb}}
+	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2})
+	if len(findings) != 1 || findings[0].Classification != engine.CrossAccount {
+		t.Fatalf("precondition: want one cross-account finding, got %+v", findings)
+	}
+
+	byID := map[string]scan.Target{}
+	for _, tg := range targets {
+		byID[tg.Vault.ID] = tg
+	}
+	verified := scan.Verify(context.Background(), findings, byID, h, false)
+
+	if len(verified) != 1 {
+		t.Fatalf("verified findings = %d, want 1", len(verified))
+	}
+	v := verified[0]
+	if !v.Verified {
+		t.Error("finding not marked verified")
+	}
+	if v.Classification != engine.SameVault {
+		t.Errorf("classification = %q after the cross-account member became unreadable, want %q", v.Classification, engine.SameVault)
+	}
+	if len(v.Members) != 2 {
+		t.Errorf("members = %d, want 2", len(v.Members))
+	}
+	if v.Unverified != 1 {
+		t.Errorf("unverified = %d, want 1: an excluded member must be counted, not vanish", v.Unverified)
+	}
+}
+
+// When nothing can be re-read, the finding must survive as unverified. A
+// failed second pass is not evidence that the match does not exist.
+func TestVerifyKeepsFindingWhenNothingCanBeReread(t *testing.T) {
+	a, b := vault("111122223333", "us-east-1"), vault("444455556666", "us-west-2")
+	shared := []byte(sharedPassword)
+	unreadable := func(call int, _ string) ([]byte, bool) { return shared, call == 1 }
+	targets := []scan.Target{
+		{Vault: a, Prov: &fake.Provider{Vault: a, Secrets: []fake.Secret{{Name: "a", Value: shared}}, Hook: unreadable}},
+		{Vault: b, Prov: &fake.Provider{Vault: b, Secrets: []fake.Secret{{Name: "b", Value: shared}}, Hook: unreadable}},
+	}
+	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2})
+
+	byID := map[string]scan.Target{}
+	byID[targets[0].Vault.ID] = targets[0]
+	byID[targets[1].Vault.ID] = targets[1]
+	verified := scan.Verify(context.Background(), findings, byID, h, false)
+
+	if len(verified) != 1 {
+		t.Fatalf("verified findings = %d, want the original kept", len(verified))
+	}
+	if verified[0].Verified {
+		t.Error("finding marked verified although nothing could be re-read")
+	}
+	if verified[0].Unverified != 2 {
+		t.Errorf("unverified = %d, want 2", verified[0].Unverified)
+	}
+}
+
+// A second read that shows the values really differ is the one case where a
+// finding should disappear.
+func TestVerifyDropsDisprovenMatch(t *testing.T) {
+	a, b := vault("111122223333", "us-east-1"), vault("444455556666", "us-west-2")
+	shared := []byte(sharedPassword)
+	targets := []scan.Target{
+		{Vault: a, Prov: &fake.Provider{Vault: a, Secrets: []fake.Secret{{Name: "a", Value: shared}},
+			Hook: func(call int, _ string) ([]byte, bool) {
+				if call == 1 {
+					return shared, true // the scan pass sees the shared value
+				}
+				return []byte("first"), true // the verify pass sees it has changed
+			}}},
+		{Vault: b, Prov: &fake.Provider{Vault: b, Secrets: []fake.Secret{{Name: "b", Value: shared}},
+			Hook: func(call int, _ string) ([]byte, bool) {
+				if call == 1 {
+					return shared, true
+				}
+				return []byte("second"), true
+			}}},
+	}
+	findings, _, h := build(t, targets, scan.Options{VaultsInFlight: 2})
+	if len(findings) != 1 {
+		t.Fatalf("precondition: want 1 finding, got %d", len(findings))
+	}
+	byID := map[string]scan.Target{}
+	for _, tg := range targets {
+		byID[tg.Vault.ID] = tg
+	}
+	if got := scan.Verify(context.Background(), findings, byID, h, false); len(got) != 0 {
+		t.Fatalf("verified findings = %d, want 0: the values differ on re-read", len(got))
+	}
+}
+
+// Empty secrets all hash alike. Without filtering they generate a finding
+// about nothing on every run.
+func TestEmptySecretsAreNotCompared(t *testing.T) {
+	a := vault("111122223333", "us-east-1")
+	targets := []scan.Target{{Vault: a, Prov: &fake.Provider{Vault: a, Secrets: []fake.Secret{
+		{Name: "empty-one"}, {Name: "empty-two"},
+	}}}}
+	findings, _, _ := build(t, targets, scan.Options{VaultsInFlight: 1})
+	if len(findings) != 0 {
+		t.Fatalf("empty secrets produced %+v", findings)
+	}
+}
+
+func TestPartialSkipsMakeCoverageIncomplete(t *testing.T) {
+	a := vault("111122223333", "us-east-1")
+	p := &fake.Provider{
+		Vault:   a,
+		Secrets: []fake.Secret{{Name: "ok", Value: []byte(uniqueSecret)}, {Name: "denied", Value: []byte(sharedPassword)}},
+		Deny:    map[string]string{"denied": "AccessDenied"},
+	}
+	_, cov, _ := build(t, []scan.Target{{Vault: a, Prov: p}}, scan.Options{VaultsInFlight: 1})
+	doc := report.Build("r", time.Now(), time.Now(), nil, cov, nil, 0, 0)
+	if !doc.Meta.Incomplete {
+		t.Error("a vault with a skipped secret is incomplete coverage: that secret was never compared")
 	}
 }

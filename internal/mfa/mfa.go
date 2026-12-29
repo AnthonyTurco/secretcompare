@@ -88,7 +88,9 @@ func Resolve(cfg Config, stdin io.Reader, stderr io.Writer, isTTY bool) (Source,
 		if !isTTY {
 			return nil, errors.New("mfa.mode is prompt but stdin is not a terminal")
 		}
-		return &promptSource{in: stdin, out: stderr}, nil
+		// One reader for the whole run. Creating one per prompt would throw away
+		// whatever the previous reader had buffered, such as a pasted second code.
+		return &promptSource{in: bufio.NewReader(stdin), out: stderr}, nil
 	default:
 		return nil, fmt.Errorf("unknown mfa.mode %q", cfg.Mode)
 	}
@@ -146,7 +148,7 @@ func (s *commandSource) Code(ctx context.Context) (string, error) {
 // it. The cache is shorter than a TOTP period to avoid handing out a code that
 // is about to expire.
 type promptSource struct {
-	in  io.Reader
+	in  *bufio.Reader
 	out io.Writer
 
 	mu     sync.Mutex
@@ -165,7 +167,7 @@ func (s *promptSource) Code(context.Context) (string, error) {
 	}
 
 	fmt.Fprint(s.out, "MFA code: ")
-	line, err := bufio.NewReader(s.in).ReadString('\n')
+	line, err := s.in.ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("read MFA code: %w", err)
 	}

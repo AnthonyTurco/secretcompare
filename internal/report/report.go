@@ -14,6 +14,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anthonyturco/secretcompare/internal/engine"
 	"github.com/anthonyturco/secretcompare/internal/readonly"
@@ -21,7 +22,7 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // Meta is the run summary.
 type Meta struct {
@@ -75,7 +76,9 @@ func Build(runID string, started, finished time.Time, findings []engine.Bucket, 
 		accounts[c.AccountID] = struct{}{}
 		meta.SecretsScanned += c.Scanned
 		meta.SecretsSkipped += c.Skipped
-		if c.Status != "ok" || c.Truncated {
+		// A secret that could not be read is a comparison that never happened,
+		// so partial skips make coverage incomplete just as a skipped vault does.
+		if c.Status != "ok" || c.Truncated || c.Skipped > 0 {
 			meta.Incomplete = true
 		}
 	}
@@ -113,6 +116,7 @@ func WriteCSV(w io.Writer, doc Document) error {
 	if err := cw.Write([]string{
 		"classification", "bucket", "verified", "account_id", "vault_id",
 		"secret_name", "version_stage", "length_bytes", "entropy_bits_per_byte", "last_changed",
+		"unverified_members",
 	}); err != nil {
 		return err
 	}
@@ -129,6 +133,7 @@ func WriteCSV(w io.Writer, doc Document) error {
 				strconv.Itoa(m.Length),
 				fmt.Sprintf("%.2f", m.Entropy),
 				date(m.LastChanged),
+				strconv.Itoa(f.Unverified),
 			}); err != nil {
 				return err
 			}
@@ -162,12 +167,15 @@ func WriteTable(w io.Writer, doc Document) error {
 		fmt.Fprintln(w)
 
 		for _, f := range doc.Findings {
-			verified := ""
+			state := ""
 			if f.Verified {
-				verified = "  verified"
+				state = "  verified"
+			}
+			if f.Unverified > 0 {
+				state += fmt.Sprintf("  %d could not be re-read", f.Unverified)
 			}
 			fmt.Fprintf(w, "  %-14s %-6s %d members%s\n",
-				f.Classification, f.Label, len(f.Members), verified)
+				f.Classification, f.Label, len(f.Members), state)
 
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "    ACCOUNT\tVAULT\tSECRET\tSTAGE\tBYTES\tLAST CHANGED")
@@ -185,8 +193,8 @@ func WriteTable(w io.Writer, doc Document) error {
 	fmt.Fprintln(tw, "  ACCOUNT\tVAULT\tSTATUS\tSCANNED\tSKIPPED\tDURATION\tNOTES")
 	for _, c := range doc.Coverage {
 		notes := c.Reason
-		if c.Truncated {
-			notes = strings.TrimSpace("truncated; " + notes)
+		if c.Note != "" {
+			notes = strings.TrimSpace(c.Note + "; " + notes)
 		}
 		if len(c.SkipReasons) > 0 {
 			notes = strings.TrimSpace(notes + " " + formatReasons(c.SkipReasons))
@@ -249,7 +257,11 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	cut := n - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func num(n int) string {

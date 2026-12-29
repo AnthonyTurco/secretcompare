@@ -28,8 +28,12 @@ type Target struct {
 type Options struct {
 	VaultsInFlight     int
 	MaxSecretsPerVault int
-	Normalize          bool
-	StableIDs          bool
+	// MaxSecrets is a global ceiling on values fetched across every vault in the
+	// run. It is enforced before each fetch, so it bounds API calls, memory and
+	// the number of plaintext values ever resident. 0 or negative is unlimited.
+	MaxSecrets int
+	Normalize  bool
+	StableIDs  bool
 }
 
 // VaultResult is the coverage record for one vault.
@@ -42,8 +46,10 @@ type VaultResult struct {
 	Scanned     int            `json:"scanned"`
 	Skipped     int            `json:"skipped"`
 	SkipReasons map[string]int `json:"skip_reasons,omitempty"`
-	Truncated   bool           `json:"truncated,omitempty"`
-	Duration    string         `json:"duration"`
+	// Truncated is set when not every secret in the vault was compared.
+	Truncated bool   `json:"truncated,omitempty"`
+	Note      string `json:"note,omitempty"`
+	Duration  string `json:"duration"`
 }
 
 // Run scans every target, adding hashed locations to the shared engine.
@@ -56,6 +62,7 @@ func Run(ctx context.Context, targets []Target, eng *engine.Engine, h *hasher.Ha
 	}
 	results := make([]VaultResult, len(targets))
 	sem := make(chan struct{}, opt.VaultsInFlight)
+	budget := newBudget(opt.MaxSecrets)
 
 	var wg sync.WaitGroup
 	for i, t := range targets {
@@ -64,14 +71,42 @@ func Run(ctx context.Context, targets []Target, eng *engine.Engine, h *hasher.Ha
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i] = scanVault(ctx, t, eng, h, opt)
+			results[i] = scanVault(ctx, t, eng, h, opt, budget)
 		}(i, t)
 	}
 	wg.Wait()
 	return results
 }
 
-func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hasher, opt Options) (res VaultResult) {
+// budget is the run-wide allowance of secret values to fetch.
+type budget struct {
+	mu        sync.Mutex
+	remaining int // negative means unlimited
+}
+
+func newBudget(n int) *budget {
+	if n <= 0 {
+		n = -1
+	}
+	return &budget{remaining: n}
+}
+
+// take reserves up to n fetches and returns how many were granted.
+func (b *budget) take(n int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining < 0 {
+		return n
+	}
+	granted := n
+	if b.remaining < granted {
+		granted = b.remaining
+	}
+	b.remaining -= granted
+	return granted
+}
+
+func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hasher, opt Options, budget *budget) (res VaultResult) {
 	start := time.Now()
 	res = VaultResult{
 		VaultID:     t.Vault.ID,
@@ -96,6 +131,7 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 	if opt.MaxSecretsPerVault > 0 && len(refs) > opt.MaxSecretsPerVault {
 		refs = refs[:opt.MaxSecretsPerVault]
 		res.Truncated = true
+		res.Note = fmt.Sprintf("capped at %d of the vault's secrets", opt.MaxSecretsPerVault)
 	}
 	res.Status = "ok"
 	if len(refs) == 0 {
@@ -123,6 +159,21 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 			end = len(refs)
 		}
 		chunk := refs[i:end]
+
+		// The global budget is drawn in this loop, not inside the worker, so the
+		// cap is deterministic and stops further API calls the moment it is hit.
+		granted := budget.take(len(chunk))
+		if granted < len(chunk) {
+			mu.Lock()
+			res.Truncated = true
+			res.Note = "stopped: global secret cap reached"
+			mu.Unlock()
+			if granted == 0 {
+				break
+			}
+			chunk = chunk[:granted]
+		}
+
 		wg.Add(1)
 		go func(chunk []provider.SecretRef) {
 			defer wg.Done()
@@ -130,24 +181,23 @@ func scanVault(ctx context.Context, t Target, eng *engine.Engine, h *hasher.Hash
 			defer func() { <-sem }()
 
 			values, skips, err := t.Prov.Fetch(ctx, t.Vault, chunk)
+			mu.Lock()
+			defer mu.Unlock()
 			if err != nil {
-				mu.Lock()
-				res.Scanned += len(chunk)
+				// Nothing was read, so nothing counts as scanned. Counting a failed
+				// chunk as scanned would overstate coverage.
 				res.Skipped += len(chunk)
 				res.SkipReasons["FetchFailed"] += len(chunk)
-				mu.Unlock()
 				return
 			}
 			for _, sv := range values {
 				addValue(eng, h, sv, opt)
 			}
-			mu.Lock()
 			res.Scanned += len(values)
 			res.Skipped += len(skips)
 			for _, s := range skips {
 				res.SkipReasons[s.Reason]++
 			}
-			mu.Unlock()
 		}(chunk)
 	}
 	wg.Wait()
@@ -166,6 +216,13 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 	// keeps the report readable.
 	entropy := math.Round(hasher.Entropy(v)*100) / 100
 
+	// The listing carries the secret's last-changed time; the value fetch carries
+	// the version's creation time. Prefer the listing, fall back to the version.
+	changed := sv.Ref.LastChanged
+	if changed.IsZero() {
+		changed = sv.LastChanged
+	}
+
 	row := engine.Row{
 		Digest:  h.Digest(v),
 		Length:  len(v),
@@ -175,7 +232,7 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 			AccountID:    sv.Ref.AccountID,
 			SecretName:   sv.Ref.Name,
 			VersionStage: sv.VersionStage,
-			LastChanged:  sv.Ref.LastChanged,
+			LastChanged:  changed,
 			Length:       len(v),
 			Entropy:      entropy,
 		},
@@ -189,22 +246,27 @@ func addValue(eng *engine.Engine, h *hasher.Hasher, sv provider.SecretValue, opt
 // Verify re-reads every member of each finding and splits buckets into groups of
 // byte-identical values, converting a probabilistic match into a proven one.
 //
+// Three things happen to a bucket here, and none of them may be silent:
+//
+//   - members are grouped by the value read on the second pass, so a bucket may
+//     split, and each piece is re-classified from the members it actually has;
+//   - members that could not be re-read are counted as unverified, never
+//     dropped without trace;
+//   - if nothing could be confirmed because of unreadable members, the original
+//     finding is kept unverified rather than disappearing.
+//
 // This is a second read pass across the affected accounts; it is opt-in.
 func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Target, h *hasher.Hasher, normalize bool) []engine.Bucket {
 	var out []engine.Bucket
 	for _, b := range findings {
-		type group struct {
-			digest  hasher.Digest
-			members []engine.Location
-		}
-		groups := make(map[string]*group)
+		groups := make(map[string][]engine.Location)
 		var order []string
+		unverified := 0
 
 		for _, m := range b.Members {
 			val, ok := refetch(ctx, targets, m)
 			if !ok {
-				// Unreadable on the second pass: keep it in the bucket but do
-				// not let it defeat verification of the others.
+				unverified++
 				continue
 			}
 			if normalize {
@@ -215,28 +277,39 @@ func Verify(ctx context.Context, findings []engine.Bucket, targets map[string]Ta
 			}
 			d := h.Digest(val)
 			key := d.Short()
-			g, exists := groups[key]
-			if !exists {
-				g = &group{digest: d}
-				groups[key] = g
+			if _, seen := groups[key]; !seen {
 				order = append(order, key)
 			}
-			g.members = append(g.members, m)
+			groups[key] = append(groups[key], m)
 		}
 
-		sub := 0
+		confirmed := 0
 		for _, key := range order {
-			g := groups[key]
-			if len(g.members) < 2 {
+			members := groups[key]
+			if len(members) < 2 {
 				continue
 			}
-			sub++
+			confirmed++
 			nb := b
-			nb.Members = g.members
+			nb.Members = members
+			// The split may have narrowed the spread: what was cross-account can
+			// become a same-vault pair once the odd member separates out.
+			nb.Classification = engine.Classify(members)
 			nb.Verified = true
-			if sub > 1 {
-				nb.Label = fmt.Sprintf("%s.%d", b.Label, sub)
+			nb.Unverified = unverified
+			if confirmed > 1 {
+				nb.Label = fmt.Sprintf("%s.%d", b.Label, confirmed)
 			}
+			out = append(out, nb)
+		}
+
+		if confirmed == 0 && unverified > 0 {
+			// The pass proved nothing either way: some members were unreadable.
+			// Report the finding as unverified. Dropping it would turn an
+			// operational failure into a false all-clear.
+			nb := b
+			nb.Verified = false
+			nb.Unverified = unverified
 			out = append(out, nb)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -182,7 +183,6 @@ func run(args []string) int {
 		MinLength:  *minLength,
 		MinEntropy: *minEntropy,
 		StableIDs:  *stableIDs,
-		MaxSecrets: cfg.Run.MaxSecrets,
 	})
 
 	// Resolve identity per account once, not once per vault.
@@ -255,6 +255,7 @@ func run(args []string) int {
 	coverage := scan.Run(ctx, targets, eng, h, scan.Options{
 		VaultsInFlight:     cfg.Run.VaultsInFlight,
 		MaxSecretsPerVault: cfg.Run.MaxSecretsPerVault,
+		MaxSecrets:         cfg.Run.MaxSecrets,
 		Normalize:          *normalize,
 		StableIDs:          *stableIDs,
 	})
@@ -274,32 +275,19 @@ func run(args []string) int {
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
-	// A run where every vault failed must not look like a clean run. Exit 2 so
-	// CI cannot mistake total failure for "no duplicates found".
-	scanned := 0
-	for _, c := range coverage {
-		if c.Status == "ok" {
-			scanned++
-		}
-	}
-	if scanned == 0 {
-		if *format == "table" {
-			_ = report.Write(os.Stdout, doc, *format)
-		}
-		fmt.Fprintln(os.Stderr, "secretcompare: no vault could be scanned; every vault was skipped. Check credentials, trust policies and the external ID.")
-		return 2
-	}
-
 	if *debug {
 		for _, c := range coverage {
 			if c.Skipped > 0 || c.Status != "ok" {
-				fmt.Fprintf(os.Stderr, "debug: %s status=%s scanned=%d skipped=%d reasons=%v\n",
-					c.VaultID, c.Status, c.Scanned, c.Skipped, c.SkipReasons)
+				fmt.Fprintf(os.Stderr, "debug: %s status=%s scanned=%d skipped=%d reasons=%v note=%q\n",
+					c.VaultID, c.Status, c.Scanned, c.Skipped, c.SkipReasons, c.Note)
 			}
 		}
 	}
 
-	var w *os.File
+	// Open the destination before any exit path. When a run goes badly wrong,
+	// the coverage report is the evidence of what happened, and it must still
+	// exist: skipping it on failure would discard exactly what is needed.
+	var w io.Writer = os.Stdout
 	if *out != "" {
 		f, err := os.OpenFile(*out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -311,12 +299,23 @@ func run(args []string) int {
 		defer func() {
 			fmt.Fprintln(os.Stderr, "note: the report lists secret names, account IDs and which values are shared. Treat it as sensitive.")
 		}()
-	} else {
-		w = os.Stdout
 	}
 
 	if err := report.Write(w, doc, *format); err != nil {
 		fmt.Fprintf(os.Stderr, "secretcompare: write report: %v\n", err)
+		return 2
+	}
+
+	// A run where every vault failed must not look like a clean run. Exit 2 so
+	// CI cannot mistake total failure for "no duplicates found".
+	scanned := 0
+	for _, c := range coverage {
+		if c.Status == "ok" {
+			scanned++
+		}
+	}
+	if scanned == 0 {
+		fmt.Fprintln(os.Stderr, "secretcompare: no vault could be scanned; every vault was skipped. Check credentials, trust policies and the external ID.")
 		return 2
 	}
 

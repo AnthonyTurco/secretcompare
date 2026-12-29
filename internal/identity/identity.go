@@ -47,15 +47,13 @@ type Request struct {
 	MFASerial string
 }
 
-// baseLoader resolves a named profile into a config.
-type baseLoader func(ctx context.Context, profile string) (aws.Config, error)
-
 // Manager resolves an aws.Config for each nominated account.
 //
 // The base identity holds nothing but sts:AssumeRole on the nominated roles.
 // Credentials live in memory only, scoped to the account, and are never written
 // to ~/.aws or a temp file.
 type Manager struct {
+	// baseFor resolves a named profile into a config, loading it on first use.
 	baseFor func(ctx context.Context, profile string) (aws.Config, error)
 
 	sessionName string
