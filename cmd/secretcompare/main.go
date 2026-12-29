@@ -114,16 +114,22 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "--format xlsx requires --out FILE")
 		return 2
 	}
-	if *importPath != "" {
-		invalid := false
-		fs.Visit(func(f *flag.Flag) {
-			switch f.Name {
-			case "format", "import", "out":
-			default:
-				invalid = true
-			}
-		})
-		if invalid {
+	importing, scanFlags := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "import":
+			importing = true
+		case "format", "out":
+		default:
+			scanFlags = true
+		}
+	})
+	if importing {
+		if *importPath == "" {
+			fmt.Fprintln(os.Stderr, "--import requires a report path")
+			return 2
+		}
+		if scanFlags {
 			fmt.Fprintln(os.Stderr, "--import accepts only --format and --out")
 			return 2
 		}

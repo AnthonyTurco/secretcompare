@@ -311,7 +311,7 @@ func readWorkbook(data []byte) (Document, error) {
 		}
 		raw = append(raw, b...)
 	}
-	if json.Unmarshal(raw, &d) != nil {
+	if decodeReport(raw, &d) != nil {
 		return d, errWorkbook
 	}
 	if err := d.validate(); err != nil {

@@ -42,6 +42,16 @@ func (a Action) valid() bool {
 	return a.Status == "" || slices.Contains(actionStatuses, a.Status)
 }
 
+// Distinguish explicit zero totals from a truncated or unrelated JSON document.
+func decodeReport(data []byte, d *Document) error {
+	d.Meta.Findings = -1
+	d.Meta.SecretsScanned = -1
+	if !utf8.Valid(data) || json.Unmarshal(data, d) != nil || d.Meta.Findings < 0 || d.Meta.SecretsScanned < 0 {
+		return errInvalid
+	}
+	return nil
+}
+
 // Import parses reports without consulting cloud credentials or invoking scan configuration.
 func Import(format string, data, companion []byte) (Document, error) {
 	var d Document
@@ -54,7 +64,7 @@ func Import(format string, data, companion []byte) (Document, error) {
 	var err error
 	switch format {
 	case "json":
-		if json.Unmarshal(data, &d) != nil {
+		if decodeReport(data, &d) != nil {
 			return d, errInvalid
 		}
 	case "csv":
@@ -145,7 +155,7 @@ func CSVCompanion(d Document) (Document, error) {
 func readCSV(data, companion []byte) (Document, error) {
 	var d Document
 	if len(companion) > 0 {
-		if json.Unmarshal(companion, &d) != nil || len(d.Findings) != 0 || len(d.Coverage) == 0 {
+		if decodeReport(companion, &d) != nil || len(d.Findings) != 0 || len(d.Coverage) == 0 {
 			return d, errInvalid
 		}
 		if sum := d.Meta.CSVChecksum; sum != "" && sum != fmt.Sprintf("%x", sha256.Sum256(data)) {

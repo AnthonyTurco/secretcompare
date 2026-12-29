@@ -140,3 +140,12 @@ func TestExchangeEmptyAndIncomplete(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingReportTotals(t *testing.T) {
+	for _, meta := range []string{`"secrets_scanned":0`, `"findings":0`, `"findings":null,"secrets_scanned":0`} {
+		data := []byte(`{"meta":{"tool":"secretcompare",` + meta + `},"coverage":[{"vault_id":"v","account_id":"1","status":"ok"}]}`)
+		if _, err := Import("json", data, nil); err == nil {
+			t.Fatal("accepted missing totals")
+		}
+	}
+}
