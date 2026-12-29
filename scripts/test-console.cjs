@@ -99,6 +99,26 @@ const { chromium } = require("playwright-core"),
       await d.saveAs(file);
       return fs.readFileSync(file, "utf8");
     };
+    const sample = JSON.parse(await download("save", tmp + "/example.json"));
+    const importReport = (data) =>
+      p.setInputFiles("#file", {
+        name: "scan.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(data)),
+      });
+    await importReport({
+      ...sample,
+      meta: { ...sample.meta, only: "same-vault" },
+    });
+    await p.waitForSelector("#notice");
+    assert((await p.textContent("#notice")).includes("--only"));
+    await importReport({
+      ...sample,
+      meta: { ...sample.meta, findings: 0, incomplete: true },
+      findings: [],
+    });
+    await p.waitForSelector("#incomplete");
+    assert((await p.textContent("#diagram")).includes("incomplete"));
     await click("new");
     await p.check("#azure");
     await next();

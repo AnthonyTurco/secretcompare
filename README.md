@@ -143,8 +143,10 @@ Download binaries from [GitHub Releases](https://github.com/AnthonyTurco/secretc
 | `secretcompare-linux-arm64` | Linux arm64 (Graviton) |
 | `secretcompare-darwin-arm64` | macOS Apple silicon |
 
-They are statically linked and need no libc. They do need CA certificates from
-the host to reach AWS over TLS: use an image with `ca-certificates`, not `scratch`.
+The release builds use `CGO_ENABLED=0`. Install host CA certificates for
+AWS and Azure TLS connections. The release also includes the illustrated
+guide, license archive and SHA256SUMS. Review the [license options](LICENSE)
+before upgrading from v0.1.4.
 
 Build from source (Go 1.25 or newer):
 
@@ -339,7 +341,7 @@ output; it never changes what is scanned.
 | `--config` | `vaults.yaml` | Account nomination file |
 | `--format` | `table` | `table`, `json` or `csv` |
 | `--out` | stdout | Write the report to a file, mode `0600` |
-| `--only` | all | Show one classification only |
+| `--only` | all | Show one classification only. Omit this flag for full console imports. |
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
 | `--min-length` | `0` | Suppress findings shorter than this |
 | `--normalize` | off | Trim trailing newlines, canonicalise JSON |

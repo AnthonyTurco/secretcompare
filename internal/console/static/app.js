@@ -146,9 +146,24 @@ function notice(s) {
   $("notice").hidden = !s;
 }
 function load(data, example = false) {
+  if (data?.meta?.only)
+    throw Error(
+      "Filtered report. Run the CLI without --only and import the full JSON report.",
+    );
   if (
     data?.meta?.tool !== "secretcompare" ||
     !Array.isArray(data.coverage) ||
+    !data.coverage.length ||
+    (data.meta.vaults != null && data.meta.vaults !== data.coverage.length) ||
+    !Number.isSafeInteger(data.meta.secrets_scanned) ||
+    data.meta.secrets_scanned < 0 ||
+    (data.read_only != null &&
+      (!Array.isArray(data.read_only) ||
+        !data.read_only.every(
+          (r) =>
+            typeof r?.account_id === "string" &&
+            (r.allowed == null || Array.isArray(r.allowed)),
+        ))) ||
     (!Array.isArray(data.findings) && data.findings != null) ||
     data.meta.findings !== (data.findings || []).length
   )
@@ -156,16 +171,24 @@ function load(data, example = false) {
       "Choose a full Secret Compare JSON report, including its findings.",
     );
   const rows = data.findings || [];
+  const covered = new Map(
+    data.coverage.map((c) => [c?.vault_id, c?.account_id]),
+  );
   const valid = (m) =>
     typeof m?.vault_id === "string" && typeof m.account_id === "string";
   if (
-    !data.coverage.every(valid) ||
+    !data.coverage.every((c) => valid(c) && typeof c.status === "string") ||
     !rows.every(
       (f) =>
         typeof f?.label === "string" &&
         Array.isArray(f.members) &&
         f.members.length >= 2 &&
-        f.members.every((m) => valid(m) && typeof m.secret_name === "string"),
+        f.members.every(
+          (m) =>
+            valid(m) &&
+            covered.get(m.vault_id) === m.account_id &&
+            typeof m.secret_name === "string",
+        ),
     )
   )
     throw Error("This report has invalid or missing locations.");
@@ -204,6 +227,8 @@ function load(data, example = false) {
     : "Sensitive report · Keep private";
   const gaps =
     doc.meta.incomplete ||
+    doc.meta.secrets_skipped > 0 ||
+    groups.some((f) => f.unverified > 0) ||
     doc.coverage.some(
       (c) =>
         c.status !== "ok" ||
@@ -465,7 +490,9 @@ function renderMap() {
       '<div class="empty">' +
       (groups.length
         ? "Clear your filters to see all matches."
-        : "No reuse found in the scanned scope.") +
+        : !$("incomplete").hidden
+          ? "No matches reported. Coverage is incomplete."
+          : "No reuse found in the scanned scope.") +
       "</div>";
     $("locations").innerHTML = "";
     return;

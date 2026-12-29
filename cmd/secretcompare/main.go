@@ -369,6 +369,7 @@ func run(args []string) int {
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
+	doc.Meta.Only = *only
 	if ctx.Err() != nil {
 		doc.Meta.Incomplete = true
 	}

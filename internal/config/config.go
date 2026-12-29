@@ -224,8 +224,16 @@ func (c *Config) applyDefaults() error {
 		return fmt.Errorf("discovery.mode %q: must be explicit or organization", c.Discovery.Mode)
 	}
 
-	if c.Discovery.Mode == "organization" && !strings.Contains(c.Discovery.RoleARNTemplate, "{{account_id}}") {
-		return fmt.Errorf("discovery.role_arn_template %q must contain {{account_id}}: without it every account is given the same role", c.Discovery.RoleARNTemplate)
+	if c.Discovery.Mode == "organization" {
+		// Check the placeholder in the account component before discovery.
+		if err := validateRole(Account{AccountID: "{{account_id}}", RoleARN: c.Discovery.RoleARNTemplate}); c.Discovery.RoleARNTemplate == "" || err != nil {
+			return fmt.Errorf("discovery.role_arn_template must be a role ARN with {{account_id}} as the account")
+		}
+		for _, region := range c.Run.Regions {
+			if !regionRE.MatchString(region) {
+				return fmt.Errorf("invalid organization region")
+			}
+		}
 	}
 
 	if c.MFA.Mode == "" {

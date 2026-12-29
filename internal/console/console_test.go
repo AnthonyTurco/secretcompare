@@ -98,3 +98,14 @@ func TestStreamCountersAndReport(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 }
+
+func TestRejectInvalidOrganizationBeforeExport(t *testing.T) {
+	for _, body := range []string{
+		`{"discovery":{"mode":"organization","role_arn_template":"{{account_id}}"},"run":{"regions":["us-east-1"]}}`,
+		`{"discovery":{"mode":"organization","role_arn_template":"arn:aws:iam::{{account_id}}:role/Test"},"run":{"regions":["invalid"]}}`,
+	} {
+		if _, _, err := (request{Config: json.RawMessage(body)}).prepare(); err == nil {
+			t.Fatal("invalid organization settings accepted")
+		}
+	}
+}

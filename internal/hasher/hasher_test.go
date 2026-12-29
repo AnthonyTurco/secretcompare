@@ -102,3 +102,19 @@ func TestLossyJSONFallsBackToBytes(t *testing.T) {
 		t.Error("changed empty container or number")
 	}
 }
+
+func TestSurrogateEscapes(t *testing.T) {
+	for _, s := range []string{`{"x":"\ud800"}`, `{"x":"\udfff"}`, `{"\ud801\u0061":"x"}`} {
+		if _, ok := CanonicalJSON([]byte(s)); ok {
+			t.Fatal("normalized a lossy escape")
+		}
+		if _, ok := JSONFields([]byte(s)); ok {
+			t.Fatal("decomposed a lossy escape")
+		}
+	}
+	for _, s := range []string{`{"x":"\uD83D\uDE00"}`, `{"x":"\\ud800"}`} {
+		if _, ok := CanonicalJSON([]byte(s)); !ok {
+			t.Fatal("rejected a valid escape")
+		}
+	}
+}

@@ -22,10 +22,11 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.1.4"
+const Version = "0.2.0"
 
 // Meta is the run summary.
 type Meta struct {
+	Only             string         `json:"only,omitempty"`
 	Tool             string         `json:"tool"`
 	Version          string         `json:"version"`
 	RunID            string         `json:"run_id"`
@@ -185,6 +186,9 @@ func renderTable(w io.Writer, doc Document) {
 	fmt.Fprintf(w, "Accounts %d   Vaults %d   Secrets scanned %s   skipped %s   suppressed %d\n\n",
 		m.Accounts, m.Vaults, num(m.SecretsScanned), num(m.SecretsSkipped), m.Suppressed)
 
+	if m.Only != "" {
+		fmt.Fprintf(w, "Showing only %s findings.\n", m.Only)
+	}
 	if len(doc.Findings) == 0 && m.Incomplete {
 		fmt.Fprintln(w, "No matches observed in the scanned subset. Coverage is incomplete.")
 	} else if len(doc.Findings) == 0 {
