@@ -192,3 +192,29 @@ func TestRejectMultiDocumentConfig(t *testing.T) {
 		t.Fatal("second scope silently discarded")
 	}
 }
+
+func TestOfflineImport(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.json")
+	if err := os.WriteFile(input, []byte(`{"meta":{"tool":"secretcompare","findings":0,"secrets_scanned":4,"run_id":"r"},"coverage":[{"vault_id":"aws:1:us-east-1","account_id":"1","status":"ok","scanned":4}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"csv", "xlsx", "json"} {
+		path := filepath.Join(dir, "out."+format)
+		if run([]string{"--import", input, "--format", format, "--out", path}) != 0 {
+			t.Fatal(format)
+		}
+		if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0600 {
+			t.Fatal("file permissions", err)
+		}
+		input = path
+	}
+	var d report.Document
+	b, err := os.ReadFile(input)
+	if err != nil || json.Unmarshal(b, &d) != nil || d.Meta.RunID != "r" || d.Meta.SecretsScanned != 4 || d.Meta.Incomplete {
+		t.Fatal("lost coverage")
+	}
+	if run([]string{"--import", input, "--verify"}) != 2 || run([]string{"--import", input, "--format", "xlsx"}) != 2 {
+		t.Fatal("invalid arguments accepted")
+	}
+}

@@ -10,7 +10,7 @@ secrets.
 
 Use [Docker](#run-with-docker) or the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
 and download a remediation plan with owners and due dates. You can also import
-a full JSON report from the CLI.
+Secret Compare JSON, CSV and Excel reports from the CLI.
 
 [Open the illustrated help guide (PDF)](docs/Secret-Compare-Guide.pdf)
 
@@ -75,7 +75,7 @@ selection. Blast radius measures observed reuse. The scanner cannot
 identify actual consuming applications. Review **Coverage** for failed reads.
 In **Remediation**, enter owners and dates, then download the self-contained
 HTML plan or print to PDF. Plans cover the entire loaded report regardless
-of search. Assignments live in the current page until replaced or reloaded.
+of search. Use **Export report** to keep owners, dates, statuses and comments before replacing the report or reloading.
 
 Browser downloads follow browser permissions. Keep exports private. YAML may
 contain external IDs and imported reports may contain sensitive JSON key paths.
@@ -363,8 +363,50 @@ a clean result.
 
 ## Output
 
-`--format table` (default), `json`, or `csv`. `--out FILE` writes to a file created
+`--format table` (default), `json`, `csv`, or Excel (`xlsx`). `--out FILE` writes to a file created
 `0600` instead of stdout.
+
+### Import and export reports
+
+In the GUI, choose **Export report** or **Save report**. Exports include all
+groups regardless of dashboard filters. Choose **Import report** to preview
+counts and coverage before replacing the current report. Use full Secret Compare
+reports without `--only`. Generic spreadsheets and legacy `.xls` files are unsupported.
+
+| Format | When to use it |
+|---|---|
+| JSON | Full scan details and remediation tracking for automation or re-import. |
+| Excel (.xlsx) | Review Summary, Findings, Account matrix, Blast radius, Coverage and Remediation together. |
+| CSV | One row per member. Download the coverage JSON separately in the GUI and select both files together on import. |
+
+In **Remediation**, edit Owner, Due date (`YYYY-MM-DD`), Status and Comments.
+Excel supports Open, In progress, Blocked, Resolved and Accepted risk.
+Leave group IDs, sheet names, scan rows and their order intact. The hidden
+Snapshot sheet stores the scan for re-import. Protect the entire workbook.
+Use literal text and keep credentials out of comments. Importing replaces
+the current report, including any unsaved edits. It never calls a cloud API.
+
+```sh
+# Scan directly to Excel
+./secretcompare --config vaults.yaml --format xlsx --out review.xlsx
+
+# Convert an existing report locally
+./secretcompare --import review.xlsx --format csv --out review.csv
+./secretcompare --import review.csv --format json --out review.json
+./secretcompare --import review.json --format xlsx --out updated.xlsx
+```
+
+The CLI writes and discovers `review.csv.coverage.json` beside `review.csv`.
+New companions include a checksum of the exact CSV. Keep the pair unchanged.
+A standalone CSV has unknown coverage and only shows affected vaults. Empty
+CSV reports require the companion. CSV preserves dates to the day and entropy
+to two decimals and omits digests. Use JSON or XLSX for full fidelity.
+
+Imports accept up to 32 MiB combined. XLSX requires an output path and supports
+up to 128 MiB expanded on import. Conversion returns 0 on success or 2 on
+error. Scan exit codes still apply when scanning directly to a file.
+
+### JSON example
 
 The JSON report is the one to consume programmatically:
 
@@ -405,6 +447,7 @@ output; it never changes what is scanned.
 | `--progress` | off | Emit aggregate scan counters on stderr for the console |
 | `--config` | `vaults.yaml` | Account nomination file |
 | `--format` | `table` | `table`, `json` or `csv` |
+| `--import` | off | Convert a local JSON, CSV or XLSX report with `--format` and optionally `--out`. |
 | `--out` | stdout | Write the report to a file, mode `0600` |
 | `--only` | all | Show one classification only. Omit this flag for full console imports. |
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |

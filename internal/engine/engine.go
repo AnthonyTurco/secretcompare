@@ -59,6 +59,21 @@ type Location struct {
 	Entropy      float64   `json:"entropy_bits_per_byte"`
 }
 
+// UnmarshalJSON restores the optional timestamp emitted by MarshalJSON.
+func (l *Location) UnmarshalJSON(data []byte) error {
+	type plain Location
+	var v struct {
+		plain
+		Changed time.Time `json:"last_changed"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*l = Location(v.plain)
+	l.LastChanged = v.Changed
+	return nil
+}
+
 // MarshalJSON emits last_changed as an RFC 3339 string, omitted when unknown.
 // The zero time is never useful to a reader and serialises as year 1 otherwise.
 func (l Location) MarshalJSON() ([]byte, error) {

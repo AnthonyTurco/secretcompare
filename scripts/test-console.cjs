@@ -68,7 +68,9 @@ const { chromium } = require("playwright-core"),
       await p.click("#" + id);
       const active = await p.evaluate(() =>
         [...document.querySelectorAll(".views button")]
-          .filter((b) => getComputedStyle(b).borderBottomColor !== "rgba(0, 0, 0, 0)")
+          .filter(
+            (b) => getComputedStyle(b).borderBottomColor !== "rgba(0, 0, 0, 0)",
+          )
           .map((b) => b.id),
       );
       assert.deepStrictEqual(active, [id]);
@@ -83,6 +85,17 @@ const { chromium } = require("playwright-core"),
         });
       }
     }
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      await p.click("#formats");
+      await p.mouse.move(0, 0);
+      await p
+        .locator("#exchange")
+        .screenshot({
+          path: "internal/console/static/guide/exchange.png",
+          animations: "disabled",
+        });
+      await p.click("#closeExchange");
+    }
     const [guide] = await Promise.all([
       p.waitForEvent("popup"),
       p.click(".brand a"),
@@ -91,7 +104,7 @@ const { chromium } = require("playwright-core"),
     assert(
       await guide.evaluate(
         () =>
-          document.images.length === 8 &&
+          document.images.length === 9 &&
           [...document.images].every((i) => i.naturalWidth > 0),
       ),
     );
@@ -119,7 +132,51 @@ const { chromium } = require("playwright-core"),
       await d.saveAs(file);
       return fs.readFileSync(file, "utf8");
     };
-    const sample = JSON.parse(await download("save", tmp + "/example.json"));
+    await click("save");
+    const sample = JSON.parse(await download("json", tmp + "/example.json"));
+    await p.click('[data-tab="plan"]');
+    await p.fill('[data-name="owner"][data-i="0"]', "Platform");
+    await p.fill('[data-name="due"][data-i="0"]', "2028-03-02");
+    await p.selectOption('[data-name="status"][data-i="0"]', "In progress");
+    await p.fill('[data-name="comments"][data-i="0"]', "=literal, <test>");
+    await click("formats");
+    await download("xlsx", tmp + "/example.xlsx");
+    await click("formats");
+    await download("csv", tmp + "/example.csv");
+    await download("sidecar", tmp + "/example.csv.coverage.json");
+    await click("closeExchange");
+    for (const files of [
+      ["example.csv"],
+      ["example.csv", "example.csv.coverage.json"],
+      ["example.xlsx"],
+    ]) {
+      await p.setInputFiles(
+        "#file",
+        files.map((f) => tmp + "/" + f),
+      );
+      await p.waitForSelector("#confirmReport");
+      const unknown = files.length === 1 && files[0].endsWith(".csv");
+      assert(
+        (await p.textContent("#reportSummary")).includes(
+          unknown ? "Unknown coverage" : "Complete coverage",
+        ),
+      );
+      await click("confirmReport");
+      assert.equal(await p.locator(".group").count(), 7);
+      assert.equal(await p.isVisible("#incomplete"), unknown);
+      await p.click('[data-tab="plan"]');
+      for (const [field, expected] of Object.entries({
+        owner: "Platform",
+        due: "2028-03-02",
+        status: "In progress",
+        comments: "=literal, <test>",
+      }))
+        assert.equal(
+          await p.inputValue('[data-name="' + field + '"][data-i="0"]'),
+          expected,
+        );
+    }
+    await p.click('[data-tab="overview"]');
     const importReport = (data) =>
       p.setInputFiles("#file", {
         name: "scan.json",
@@ -137,6 +194,7 @@ const { chromium } = require("playwright-core"),
       meta: { ...sample.meta, findings: 0, incomplete: true },
       findings: [],
     });
+    await click("confirmReport");
     await p.waitForSelector("#incomplete");
     assert((await p.textContent("#diagram")).includes("incomplete"));
     await click("new");

@@ -97,12 +97,23 @@ func handler(host, key string, run func(context.Context, []byte, []string, updat
 			http.Error(w, "invalid host", 403)
 			return
 		}
-		if r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
+		if r.URL.Path != "/api/report" && r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
 			files.ServeHTTP(w, r)
 			return
 		}
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+host || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Session")), []byte(key)) != 1 {
 			http.Error(w, "Open the original console link printed by the CLI.", 403)
+			return
+		}
+		if r.URL.Path == "/api/report" {
+			select {
+			case busy <- struct{}{}:
+				defer func() { <-busy }()
+			default:
+				http.Error(w, "A task is already running.", 409)
+				return
+			}
+			exchange(w, r)
 			return
 		}
 		var req request

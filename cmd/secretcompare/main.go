@@ -52,7 +52,8 @@ func run(args []string) int {
 		live        = fs.Bool("progress", false, "emit aggregate progress counters on stderr")
 		gui         = fs.Bool("gui", false, "start the local scan console")
 		configPath  = fs.String("config", "vaults.yaml", "account nomination file")
-		format      = fs.String("format", "table", "output format: table, json, csv")
+		importPath  = fs.String("import", "", "convert a local Secret Compare JSON, CSV or XLSX report without scanning")
+		format      = fs.String("format", "table", "output format: table, json, csv, xlsx")
 		out         = fs.String("out", "", "write the report to this file (created 0600) instead of stdout")
 		only        = fs.String("only", "", "show only one classification: cross-account, cross-region, cross-vault, same-vault")
 		minEntropy  = fs.Float64("min-entropy", 0, "suppress findings below this Shannon entropy (bits/byte)")
@@ -104,10 +105,39 @@ func run(args []string) int {
 		return 2
 	}
 	switch *format {
-	case "table", "json", "csv":
+	case "table", "json", "csv", "xlsx":
 	default:
 		fmt.Fprintf(os.Stderr, "secretcompare: unknown format %q\n", *format)
 		return 2
+	}
+	if *format == "xlsx" && *out == "" {
+		fmt.Fprintln(os.Stderr, "--format xlsx requires --out FILE")
+		return 2
+	}
+	importing, scanFlags := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "import":
+			importing = true
+		case "format", "out":
+		default:
+			scanFlags = true
+		}
+	})
+	if importing {
+		if *importPath == "" {
+			fmt.Fprintln(os.Stderr, "--import requires a report path")
+			return 2
+		}
+		if scanFlags {
+			fmt.Fprintln(os.Stderr, "--import accepts only --format and --out")
+			return 2
+		}
+		if err := convert(*importPath, *format, *out); err != nil {
+			fmt.Fprintln(os.Stderr, "secretcompare:", err)
+			return 2
+		}
+		return 0
 	}
 	switch engine.Classification(*only) {
 	case "", engine.CrossAccount, engine.CrossRegion, engine.CrossVault, engine.SameVault:
@@ -400,8 +430,10 @@ func hidePaths(findings []engine.Bucket) {
 func output(path, format string, doc report.Document) error {
 	if format == "csv" {
 		if path != "" {
-			companion := doc
-			companion.Findings = nil
+			companion, err := report.CSVCompanion(doc)
+			if err != nil {
+				return err
+			}
 			if err := writePrivate(path+".coverage.json", func(w io.Writer) error { return report.WriteJSON(w, companion) }); err != nil {
 				return err
 			}

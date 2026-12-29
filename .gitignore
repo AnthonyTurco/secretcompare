@@ -6,6 +6,7 @@ vaults.yaml
 # Reports list secret names and account topology; treat as sensitive.
 *.report.json
 *.report.csv
+*.report.xlsx
 *.coverage.json
 
 # Build output. Binaries are attached to GitHub releases, not committed.
