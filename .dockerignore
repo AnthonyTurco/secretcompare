@@ -1,0 +1,6 @@
+**
+!dist/
+dist/*
+!dist/secretcompare-linux-amd64
+!dist/secretcompare-linux-arm64
+!dist/secretcompare-licenses.tar.gz

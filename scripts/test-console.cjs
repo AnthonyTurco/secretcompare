@@ -63,6 +63,26 @@ const { chromium } = require("playwright-core"),
     p.on("pageerror", (e) => errors.push(e.message));
     await p.goto(url);
     await p.waitForSelector(".group");
+    await p.evaluate(() => document.fonts.ready);
+    for (const id of ["radius", "matrix", "radius"]) {
+      await p.click("#" + id);
+      const active = await p.evaluate(() =>
+        [...document.querySelectorAll(".views button")]
+          .filter((b) => getComputedStyle(b).borderBottomColor !== "rgba(0, 0, 0, 0)")
+          .map((b) => b.id),
+      );
+      assert.deepStrictEqual(active, [id]);
+      assert(await p.isVisible(id === "matrix" ? "#exposure" : "#groups"));
+      if (process.env.UPDATE_SCREENSHOTS === "1") {
+        await p.mouse.move(0, 0);
+        const name = id === "matrix" ? "account-matrix" : "secret-reuse";
+        await p.screenshot({
+          path: "docs/images/" + name + ".png",
+          clip: { x: 0, y: 0, width: 1380, height: 1090 },
+          animations: "disabled",
+        });
+      }
+    }
     const [guide] = await Promise.all([
       p.waitForEvent("popup"),
       p.click(".brand a"),

@@ -8,7 +8,7 @@ matches values even when the secrets have different names. It hashes values in
 memory and reports where matches occur. It cannot write, rotate, tag or delete
 secrets.
 
-Use the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
+Use [Docker](#run-with-docker) or the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
 and download a remediation plan with owners and due dates. You can also import
 a full JSON report from the CLI.
 
@@ -37,7 +37,7 @@ FINDINGS (2)
 
 ## Local console
 
-Build with Go 1.25 or newer and open the private loopback link printed by the CLI.
+Build with Go 1.26 or newer and open the private loopback link printed by the CLI.
 
 ```sh
 go build -o secretcompare ./cmd/secretcompare
@@ -150,11 +150,74 @@ AWS and Azure TLS connections. The release also includes the illustrated
 guide, license archive and SHA256SUMS. Review the [license options](LICENSE)
 before upgrading from v0.1.4.
 
-Build from source (Go 1.25 or newer):
+Build from source (Go 1.26 or newer):
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o secretcompare ./cmd/secretcompare
 ```
+
+### Run with Docker
+
+The [GitHub package](https://github.com/AnthonyTurco/secretcompare/pkgs/container/secretcompare)
+supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
+`latest` tag follows the newest stable release.
+
+```sh
+image=ghcr.io/anthonyturco/secretcompare:0.2.1
+docker pull "$image"
+docker run --rm --network none "$image" --version
+```
+
+**Local GUI.** The following command opens the example dashboard without
+mounting credentials. Open the exact private URL printed in the terminal.
+Keep the host binding on 127.0.0.1 and use the same port on both sides.
+The container process listens on its own network interface. Avoid host
+networking and shared networks with untrusted containers. Do not publish
+the URL or collect it in logs.
+
+```sh
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --log-driver none -p 127.0.0.1:8787:8787 "$image" --gui
+```
+
+**AWS CLI scan.** Prepare a dedicated, short-lived read-only AWS session
+in a credentials file and a local `vaults.yaml`. The following example
+runs as your local user so owner-only files remain readable. Use a non-root
+user. Add the same credential mount before the image name in the GUI command
+for an authenticated AWS scan.
+
+```sh
+umask 077
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u):$(id -g)" \
+  -v "$HOME/.config/secretcompare/aws-credentials:/run/aws-credentials:ro" \
+  -e AWS_SHARED_CREDENTIALS_FILE=/run/aws-credentials \
+  -v "$PWD/vaults.yaml:/run/vaults.yaml:ro" \
+  "$image" --config /run/vaults.yaml --format json --fail-on-incomplete > scan.report.json
+```
+
+The scanner returns 1 for matches and 2 for errors or incomplete strict scans.
+Use a dedicated credentials file containing only the profiles needed.
+The image runs as UID 65532 by default. All mounted files must be readable by
+the selected UID. Mount the AWS config file separately with `AWS_CONFIG_FILE`
+if needed. The minimal image has no shell, Azure CLI or credential helpers.
+Use the native executable for interactive sign-in.
+
+**Azure.** For a configured federated workload identity, set `AZURE_CLIENT_ID`
+and `AZURE_TENANT_ID` on the host. Add these Docker options before the image
+name and include Azure subscription IDs in the configuration.
+
+```sh
+-e AZURE_CLIENT_ID -e AZURE_TENANT_ID \
+-v "$HOME/.config/secretcompare/federated-token:/run/azure-token:ro" \
+-e AZURE_FEDERATED_TOKEN_FILE=/run/azure-token
+```
+
+Keep credentials outside the repository. For either cloud, use only authorized
+roles and protect reports, YAML and profiles. Mounted files are read-only.
+The image includes the release executable, certificates and license bundle.
+Release downloads include a CycloneDX SBOM for each architecture. Publishing
+stops if Trivy detects a fixable high or critical vulnerability.
 
 ## Setup
 
