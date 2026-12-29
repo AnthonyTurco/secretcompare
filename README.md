@@ -2,15 +2,23 @@
 
 [![License: PolyForm Internal Use OR Noncommercial](https://img.shields.io/badge/License-PolyForm%20Internal%20Use%20OR%20Noncommercial-blue)](LICENSE)
 
-Find duplicate values across AWS Secrets Manager accounts and regions,
-Azure Key Vault subscriptions, or both in the same run.
+Find reused secret values across AWS Secrets Manager accounts and regions,
+Azure Key Vault subscriptions, or both in one read-only scan. Secret Compare
+matches values even when the secrets have different names. It hashes values in
+memory and reports where matches occur. It cannot write, rotate, tag or delete
+secrets.
 
-Secret **names** are irrelevant to the comparison; only the **value** matters. The
-tool reads every secret in every nominated account, hashes each value in memory,
-and reports every value that appears in more than one place — naming the secret
-and the vault for each location.
+Use the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
+and download a remediation plan with owners and due dates. You can also import
+a full JSON report from the CLI.
 
-This is a read-only tool. It cannot write, rotate, tag or delete anything.
+![Blast radius of one value found in seven secrets across two AWS accounts and two Azure subscriptions](docs/images/secret-reuse.png)
+
+*The built-in example uses synthetic data. Group H1 spans six vaults.
+[See the account matrix](docs/images/account-matrix.png) to compare reuse groups.*
+
+<details>
+<summary>Example CLI output</summary>
 
 ```
 FINDINGS (2)
@@ -22,6 +30,8 @@ FINDINGS (2)
     444455556666  aws:444455556666:eu-west-1  staging/db/password  AWSCURRENT  30     2026-11-14
     444455556666  aws:444455556666:eu-west-1  staging/legacy/db    AWSCURRENT  30     2025-03-02
 ```
+
+</details>
 
 ## Local console
 
