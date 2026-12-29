@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,6 +49,7 @@ func run(args []string) int {
 	fs.SetOutput(os.Stderr)
 
 	var (
+		live        = fs.Bool("progress", false, "emit aggregate progress counters on stderr")
 		gui         = fs.Bool("gui", false, "start the local scan console")
 		configPath  = fs.String("config", "vaults.yaml", "account nomination file")
 		format      = fs.String("format", "table", "output format: table, json, csv")
@@ -313,7 +315,24 @@ func run(args []string) int {
 	}
 
 	targets = append(targets, azure.Targets(ctx, cfg.Azure, cfg.Run.RequestsPerVault)...)
+	var completed func(scan.VaultResult)
+	if *live {
+		var mu sync.Mutex
+		done, reads, gaps := 0, 0, 0
+		fmt.Fprintf(os.Stderr, "SC_PROGRESS 0 %d 0 0 0\n", len(targets))
+		completed = func(v scan.VaultResult) {
+			mu.Lock()
+			defer mu.Unlock()
+			done++
+			reads += v.Scanned
+			if v.Status != "ok" || v.Skipped > 0 || v.Truncated || v.RegionFallback {
+				gaps++
+			}
+			fmt.Fprintf(os.Stderr, "SC_PROGRESS %d %d %d %d 0\n", done, len(targets), reads, gaps)
+		}
+	}
 	coverage := scan.Run(ctx, targets, eng, h, scan.Options{
+		Completed:          completed,
 		VaultsInFlight:     cfg.Run.VaultsInFlight,
 		MaxSecretsPerVault: cfg.Run.MaxSecretsPerVault,
 		MaxSecrets:         cfg.Run.MaxSecrets,
@@ -326,6 +345,9 @@ func run(args []string) int {
 	_, suppressed, bucketsTotal := eng.Counts()
 
 	if *verify && len(findings) > 0 {
+		if *live {
+			fmt.Fprintln(os.Stderr, "SC_PROGRESS 0 0 0 0 1")
+		}
 		byID := make(map[string]scan.Target, len(targets))
 		for _, t := range targets {
 			byID[t.Vault.ID] = t
@@ -347,6 +369,7 @@ func run(args []string) int {
 	finished := time.Now()
 	doc := report.Build(runID, started, finished, findings, coverage, roResults, suppressed, bucketsTotal)
 
+	doc.Meta.Only = *only
 	if ctx.Err() != nil {
 		doc.Meta.Incomplete = true
 	}

@@ -15,12 +15,7 @@ licenses for the project code, subject to the terms of the license you choose.
 The full license texts govern. For uses outside both grants, obtain separate
 permission from the applicable rights holders.
 
-Earlier versions and third-party materials
-
-Code previously made available under MIT, including the project at commit
-653b4f79e3888e423a3461265eb76f8fdc2cbdd1, retains its MIT permissions.
-LICENSES/MIT-legacy.txt preserves that notice for the earlier material.
-Those permissions do not extend to new PolyForm-only changes.
+Third-party materials
 
 Third-party materials retain their own licenses. IBM Plex Sans is licensed
 under the SIL Open Font License 1.1 (internal/console/static/fonts/LICENSE.txt).

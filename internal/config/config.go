@@ -23,6 +23,8 @@ type AzureSubscription struct {
 var subscriptionRE = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var vaultNameRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,22}[a-z0-9]$")
 
+func ValidSubscriptionID(id string) bool { return subscriptionRE.MatchString(id) }
+
 func ValidVaultName(s string) bool { return vaultNameRE.MatchString(s) && !strings.Contains(s, "--") }
 
 type Config struct {
@@ -174,7 +176,7 @@ func (c *Config) applyDefaults() error {
 	for i := range c.Azure {
 		sub := &c.Azure[i]
 		sub.ID = strings.ToLower(sub.ID)
-		if !subscriptionRE.MatchString(sub.ID) || seenSubs[sub.ID] {
+		if !ValidSubscriptionID(sub.ID) || seenSubs[sub.ID] {
 			return fmt.Errorf("azure[%d]: expected a unique subscription UUID", i)
 		}
 		seenSubs[sub.ID] = true
@@ -222,8 +224,16 @@ func (c *Config) applyDefaults() error {
 		return fmt.Errorf("discovery.mode %q: must be explicit or organization", c.Discovery.Mode)
 	}
 
-	if c.Discovery.Mode == "organization" && !strings.Contains(c.Discovery.RoleARNTemplate, "{{account_id}}") {
-		return fmt.Errorf("discovery.role_arn_template %q must contain {{account_id}}: without it every account is given the same role", c.Discovery.RoleARNTemplate)
+	if c.Discovery.Mode == "organization" {
+		// Check the placeholder in the account component before discovery.
+		if err := validateRole(Account{AccountID: "{{account_id}}", RoleARN: c.Discovery.RoleARNTemplate}); c.Discovery.RoleARNTemplate == "" || err != nil {
+			return fmt.Errorf("discovery.role_arn_template must be a role ARN with {{account_id}} as the account")
+		}
+		for _, region := range c.Run.Regions {
+			if !regionRE.MatchString(region) {
+				return fmt.Errorf("invalid organization region")
+			}
+		}
 	}
 
 	if c.MFA.Mode == "" {

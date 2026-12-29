@@ -42,6 +42,12 @@ Formatting should produce no filenames. Format changed Go files with
 and use the example data to check desktop and narrow layouts, filtering,
 coverage, and plan export. Keep browser assets local.
 
+For the optional browser regression test, build `./secretcompare` first and
+run `node scripts/test-console.cjs` with `playwright-core` available to Node.
+It uses installed Chrome (or `CHROME_PATH`), a local AWS fixture and simulated
+inventory results. It checks profile round trips, the help guide, cancellation,
+scan events and desktop and mobile alignment.
+
 ## Submit a pull request
 
 Link the issue, describe the behavior change, and list the checks you ran

@@ -146,9 +146,24 @@ function notice(s) {
   $("notice").hidden = !s;
 }
 function load(data, example = false) {
+  if (data?.meta?.only)
+    throw Error(
+      "Filtered report. Run the CLI without --only and import the full JSON report.",
+    );
   if (
     data?.meta?.tool !== "secretcompare" ||
     !Array.isArray(data.coverage) ||
+    !data.coverage.length ||
+    (data.meta.vaults != null && data.meta.vaults !== data.coverage.length) ||
+    !Number.isSafeInteger(data.meta.secrets_scanned) ||
+    data.meta.secrets_scanned < 0 ||
+    (data.read_only != null &&
+      (!Array.isArray(data.read_only) ||
+        !data.read_only.every(
+          (r) =>
+            typeof r?.account_id === "string" &&
+            (r.allowed == null || Array.isArray(r.allowed)),
+        ))) ||
     (!Array.isArray(data.findings) && data.findings != null) ||
     data.meta.findings !== (data.findings || []).length
   )
@@ -156,16 +171,24 @@ function load(data, example = false) {
       "Choose a full Secret Compare JSON report, including its findings.",
     );
   const rows = data.findings || [];
+  const covered = new Map(
+    data.coverage.map((c) => [c?.vault_id, c?.account_id]),
+  );
   const valid = (m) =>
     typeof m?.vault_id === "string" && typeof m.account_id === "string";
   if (
-    !data.coverage.every(valid) ||
+    !data.coverage.every((c) => valid(c) && typeof c.status === "string") ||
     !rows.every(
       (f) =>
         typeof f?.label === "string" &&
         Array.isArray(f.members) &&
         f.members.length >= 2 &&
-        f.members.every((m) => valid(m) && typeof m.secret_name === "string"),
+        f.members.every(
+          (m) =>
+            valid(m) &&
+            covered.get(m.vault_id) === m.account_id &&
+            typeof m.secret_name === "string",
+        ),
     )
   )
     throw Error("This report has invalid or missing locations.");
@@ -204,6 +227,8 @@ function load(data, example = false) {
     : "Sensitive report · Keep private";
   const gaps =
     doc.meta.incomplete ||
+    doc.meta.secrets_skipped > 0 ||
+    groups.some((f) => f.unverified > 0) ||
     doc.coverage.some(
       (c) =>
         c.status !== "ok" ||
@@ -465,7 +490,9 @@ function renderMap() {
       '<div class="empty">' +
       (groups.length
         ? "Clear your filters to see all matches."
-        : "No reuse found in the scanned scope.") +
+        : !$("incomplete").hidden
+          ? "No matches reported. Coverage is incomplete."
+          : "No reuse found in the scanned scope.") +
       "</div>";
     $("locations").innerHTML = "";
     return;
@@ -825,123 +852,6 @@ $("file").onchange = async (e) => {
     );
   }
   e.target.value = "";
-};
-function updateForm() {
-  $("awsSettings").hidden = !$("aws").checked;
-  $("azSettings").hidden = !$("azure").checked;
-  $("awsIDs").hidden = $("mode").value === "organization";
-  $("regions").disabled = $("all").checked;
-}
-for (const id of ["mode", "aws", "azure", "all"]) $(id).onchange = updateForm;
-$("new").onclick = () => {
-  $("formError").hidden = true;
-  updateForm();
-  $("setup").showModal();
-};
-$("close").onclick = () => $("setup").close();
-$("setup").oncancel = (e) => {
-  if (progress) e.preventDefault();
-};
-$("cancel").onclick = () => progress?.abort();
-const words = (value) => value.split(/[\s,]+/).filter(Boolean);
-function settings() {
-  const aws = $("aws").checked,
-    azure = $("azure").checked;
-  const config = { run: { max_secrets: Number($("cap").value) } };
-  if (!aws && !azure) throw Error("Choose at least one cloud.");
-  if (aws) {
-    const mode = $("mode").value,
-      role = $("role").value.trim();
-    const ids = words($("accounts").value);
-    if (mode === "explicit" && !ids.length)
-      throw Error("Enter at least one AWS account ID.");
-    if (
-      (mode === "organization" || ids.length > 1) &&
-      !role.includes("{{account_id}}")
-    )
-      throw Error(
-        "Use a role template containing {{account_id}} for multiple accounts or Organizations.",
-      );
-    if (!$("all").checked && !words($("regions").value).length)
-      throw Error("Specify at least one region.");
-    config.run.regions = words($("regions").value);
-    config.discovery = {
-      mode,
-      role_arn_template: role,
-      external_id: $("external").value,
-    };
-    config.identity = { profile: $("profile").value.trim() };
-    if (mode === "explicit")
-      config.accounts = ids.map((account_id) => ({ account_id }));
-  }
-  if (azure) {
-    config.azure = $("subs")
-      .value.split(/\n/)
-      .filter((l) => l.trim())
-      .map((line) => {
-        const [id, vaults = "", ...extra] = line.split(":");
-        if (extra.length || (line.includes(":") && !words(vaults).length))
-          throw Error(
-            "Enter vault names after the colon or omit the colon for all vaults.",
-          );
-        return { subscription_id: id.trim(), vaults: words(vaults) };
-      });
-    if (!config.azure.length) throw Error("Enter an Azure subscription UUID.");
-  }
-  return {
-    config,
-    allRegions: aws && $("all").checked,
-    normalize: $("normalize").checked,
-    jsonFields: $("fields").checked,
-    verify: $("verify").checked,
-    assertReadOnly: aws && $("readonly").checked,
-    minLength: Number($("min").value),
-  };
-}
-async function submit(save) {
-  $("formError").hidden = true;
-  try {
-    const body = JSON.stringify(settings());
-    if (!key)
-      throw Error("Open the private link printed on startup to run a scan.");
-    progress = new AbortController();
-    for (const id of ["yaml", "start", "close"]) $(id).disabled = true;
-    $("cancel").hidden = false;
-    $("start").textContent = save ? "Preparing…" : "Scanning…";
-    const response = await fetch(save ? "/api/config" : "/api/scan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Session": key },
-      body,
-      signal: progress.signal,
-    });
-    const text = await response.text();
-    if (!response.ok) throw Error(text);
-    if (save) download("vaults.local.yaml", text, "text/yaml");
-    else {
-      load(JSON.parse(text));
-      $("setup").close();
-      window.scrollTo(0, 0);
-    }
-  } catch (err) {
-    $("formError").textContent =
-      err.name === "AbortError"
-        ? "Cancelled. The previous report is unchanged."
-        : err.message;
-    $("formError").hidden = false;
-    $("formError").scrollIntoView({ block: "nearest" });
-  } finally {
-    progress = null;
-    for (const id of ["yaml", "start", "close"]) $(id).disabled = false;
-    $("cancel").hidden = true;
-    $("start").textContent = "Run scan";
-  }
-}
-$("scope").onsubmit = (e) => {
-  e.preventDefault();
-  submit(false);
-};
-$("yaml").onclick = () => {
-  if ($("scope").reportValidity()) submit(true);
 };
 window.matchMedia("(max-width:569px)").addEventListener("change", renderMap);
 load(demo(), true);

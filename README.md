@@ -12,6 +12,8 @@ Use the [local GUI](#local-console) to configure a scan, inspect coverage gaps,
 and download a remediation plan with owners and due dates. You can also import
 a full JSON report from the CLI.
 
+[Open the illustrated help guide (PDF)](docs/Secret-Compare-Guide.pdf)
+
 ![Blast radius of one value found in seven secrets across two AWS accounts and two Azure subscriptions](docs/images/secret-reuse.png)
 
 *The built-in example uses synthetic data. Group H1 spans six vaults.
@@ -45,7 +47,23 @@ go build -o secretcompare ./cmd/secretcompare
 Keep the link private and stop the server with Ctrl+C. The initial data is
 synthetic. Opening the console makes no cloud requests. Choose **New scan**
 for AWS Organizations, individual accounts and Azure subscriptions.
-**Save config** exports reusable YAML, including comparison and region settings.
+Open **Help guide** in the console or [read the illustrated eight-step guide](docs/Secret-Compare-Guide.pdf).
+
+1. Choose AWS, Azure or both. Use **Open profile** for a saved setup.
+2. Optionally check the AWS base account or acquire an Azure management token.
+   Target role and secret access are checked during a scan.
+3. Enter IDs or discover active AWS Organizations accounts and enabled Azure
+   subscriptions. Limit regions and discover vaults by subscription.
+4. Select comparison rules. Review the scope before clicking **Run scan**.
+   Confirm any unrestricted Organizations or Azure vault selection.
+5. Monitor processed vaults, scanned secrets and coverage gaps. Cancelling keeps
+   the previous report. The dashboard opens automatically on completion.
+
+**Save profile** downloads a named `.scan-profile.json` file for the GUI.
+It omits the external ID and credentials. Re-enter any external ID after loading.
+**Export YAML** downloads a CLI configuration including the external ID.
+Protect both files because they identify cloud resources.
+
 Use an authenticated AWS profile or run the CLI for interactive MFA and import
 its full JSON report. The console accepts no MFA commands.
 
@@ -127,8 +145,10 @@ Download binaries from [GitHub Releases](https://github.com/AnthonyTurco/secretc
 | `secretcompare-linux-arm64` | Linux arm64 (Graviton) |
 | `secretcompare-darwin-arm64` | macOS Apple silicon |
 
-They are statically linked and need no libc. They do need CA certificates from
-the host to reach AWS over TLS: use an image with `ca-certificates`, not `scratch`.
+The release builds use `CGO_ENABLED=0`. Install host CA certificates for
+AWS and Azure TLS connections. The release also includes the illustrated
+guide, license archive and SHA256SUMS. Review the [license options](LICENSE)
+before upgrading from v0.1.4.
 
 Build from source (Go 1.25 or newer):
 
@@ -319,10 +339,11 @@ output; it never changes what is scanned.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--gui` | off | Start the local graphical console |
+| `--progress` | off | Emit aggregate scan counters on stderr for the console |
 | `--config` | `vaults.yaml` | Account nomination file |
 | `--format` | `table` | `table`, `json` or `csv` |
 | `--out` | stdout | Write the report to a file, mode `0600` |
-| `--only` | all | Show one classification only |
+| `--only` | all | Show one classification only. Omit this flag for full console imports. |
 | `--min-entropy` | `0` | Suppress findings below this entropy (bits/byte) |
 | `--min-length` | `0` | Suppress findings shorter than this |
 | `--normalize` | off | Trim trailing newlines, canonicalise JSON |
@@ -451,8 +472,8 @@ Secret Compare is source-available. Choose either license for this revision.
   including the notice requirements.
 
 Commercial redistribution of this revision as part of a product requires
-separate permission. See [LICENSE](LICENSE) for the scope of the earlier MIT
-grant and third-party notices. Release downloads include a separate
+separate permission. See [LICENSE](LICENSE) for the license options and
+third-party notices. Release downloads include a separate
 `secretcompare-licenses.tar.gz` archive with these terms.
 
 ### AWS acceptance runs

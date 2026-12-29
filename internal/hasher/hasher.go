@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -131,7 +132,7 @@ func CanonicalJSON(v []byte) ([]byte, bool) {
 // decodeJSON rejects lossy decoding. A duplicate key must never silently
 // discard an earlier credential, even when its spelling uses JSON escapes.
 func decodeJSON(v []byte) (any, bool) {
-	if !utf8.Valid(v) || !json.Valid(v) {
+	if !utf8.Valid(v) || !json.Valid(v) || !validSurrogates(v) {
 		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(v))
@@ -178,4 +179,33 @@ func readJSON(dec *json.Decoder) (any, bool) {
 	default:
 		return token, true
 	}
+}
+
+// validSurrogates runs only after json.Valid. The standard decoder replaces
+// isolated UTF-16 surrogate escapes with U+FFFD, which could turn distinct
+// credentials into a false match. Fall back to exact bytes instead.
+func validSurrogates(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		i++
+		if data[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
+		i += 4
+		if unit < 0xd800 || unit > 0xdfff {
+			continue
+		}
+		if unit >= 0xdc00 || i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+			return false
+		}
+		low, _ := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
+		if low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
 }

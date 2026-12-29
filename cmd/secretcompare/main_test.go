@@ -22,7 +22,7 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 		name string
 		want int
 	}{
-		{"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2}, {"reread", 2}, {"optin", 0}, {"field-self", 0}, {"field-shared", 1}, {"field-paths", 1},
+		{"filtered", 0}, {"wrong", 2}, {"empty", 0}, {"match", 1}, {"denied", 2}, {"partial", 2}, {"single", 0}, {"badlist", 2}, {"reread", 2}, {"optin", 0}, {"field-self", 0}, {"field-shared", 1}, {"field-paths", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -121,6 +121,9 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 			if tc.name == "field-paths" {
 				args = append(args, "--show-field-paths")
 			}
+			if tc.name == "filtered" {
+				args = append(args, "--only", "cross-account")
+			}
 			got := run(args)
 			data, err := os.ReadFile(out)
 			if err != nil {
@@ -135,6 +138,9 @@ func TestCLIWithScriptedAWS(t *testing.T) {
 			var doc report.Document
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "filtered" && (doc.Meta.Only != "cross-account" || len(doc.Findings) != 0) {
+				t.Fatal("filtered report lost its scope")
 			}
 			if got != tc.want || len(doc.Coverage) == 0 || doc.Meta.Incomplete != (tc.want == 2) {
 				t.Fatalf("exit %d, coverage %+v", got, doc.Coverage)

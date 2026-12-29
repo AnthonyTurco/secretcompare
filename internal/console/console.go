@@ -3,6 +3,7 @@
 package console
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/anthonyturco/secretcompare/internal/config"
@@ -79,7 +81,10 @@ func (r request) prepare() ([]byte, []string, error) {
 	return raw, args, nil
 }
 
-func handler(host, key string, run func(context.Context, []byte, []string) ([]byte, error)) http.Handler {
+type counters struct{ Done, Total, Scanned, Gaps, Verifying int }
+type updates func(counters)
+
+func handler(host, key string, run func(context.Context, []byte, []string, updates) ([]byte, error)) http.Handler {
 	root, _ := fs.Sub(assets, "static")
 	files := http.FileServer(http.FS(root))
 	busy := make(chan struct{}, 1)
@@ -92,7 +97,7 @@ func handler(host, key string, run func(context.Context, []byte, []string) ([]by
 			http.Error(w, "invalid host", 403)
 			return
 		}
-		if r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" {
+		if r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
 			files.ServeHTTP(w, r)
 			return
 		}
@@ -102,6 +107,17 @@ func handler(host, key string, run func(context.Context, []byte, []string) ([]by
 		}
 		var req request
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err == nil && r.URL.Path == "/api/discover" {
+			select {
+			case busy <- struct{}{}:
+				defer func() { <-busy }()
+			default:
+				http.Error(w, "A cloud request is already running.", 409)
+				return
+			}
+			discover(w, r, data)
+			return
+		}
 		if err != nil || json.Unmarshal(data, &req) != nil {
 			http.Error(w, "Invalid scan request.", 400)
 			return
@@ -123,7 +139,22 @@ func handler(host, key string, run func(context.Context, []byte, []string) ([]by
 			http.Error(w, "A scan is already running.", 409)
 			return
 		}
-		result, err := run(r.Context(), raw, args)
+		if r.Header.Get("Accept") == "application/x-ndjson" {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			enc := json.NewEncoder(w)
+			controller := http.NewResponseController(w)
+			result, err := run(r.Context(), raw, append(args, "--progress"), func(c counters) {
+				enc.Encode(c)
+				controller.Flush()
+			})
+			if err != nil {
+				enc.Encode(map[string]bool{"failed": true})
+				return
+			}
+			enc.Encode(struct{ Report json.RawMessage }{result})
+			return
+		}
+		result, err := run(r.Context(), raw, args, nil)
 		if err != nil {
 			http.Error(w, "Scan could not start. Check cloud sign-in, organization access and scope settings.", 422)
 			return
@@ -133,15 +164,25 @@ func handler(host, key string, run func(context.Context, []byte, []string) ([]by
 	})
 }
 
-func execute(ctx context.Context, raw []byte, args []string) ([]byte, error) {
+func execute(ctx context.Context, raw []byte, args []string, notify updates) ([]byte, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Stdin = bytes.NewReader(raw)
-	cmd.Stderr = io.Discard
-	out, err := cmd.Output()
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	readProgress(stderr, notify)
+	err = cmd.Wait()
+	out := output.Bytes()
 	// Exit 1 means findings, and exit 2 can contain a valuable partial report.
 	if !json.Valid(out) {
 		return nil, errors.New("no report")
@@ -150,6 +191,23 @@ func execute(ctx context.Context, raw []byte, args []string) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// Parse only numeric counters. Diagnostics may contain sensitive metadata.
+func readProgress(r io.Reader, notify updates) {
+	lines := bufio.NewScanner(r)
+	for lines.Scan() {
+		if notify == nil || !strings.HasPrefix(lines.Text(), "SC_PROGRESS ") {
+			continue
+		}
+		var c counters
+		if n, err := fmt.Sscanf(lines.Text(), "SC_PROGRESS %d %d %d %d %d", &c.Done, &c.Total, &c.Scanned, &c.Gaps, &c.Verifying); err == nil && n == 5 {
+			notify(c)
+		}
+	}
+	if lines.Err() != nil {
+		io.Copy(io.Discard, r)
+	}
 }
 
 func Serve() error {
