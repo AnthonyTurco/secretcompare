@@ -232,3 +232,21 @@ func TestRejectUnsafeScope(t *testing.T) {
 		t.Error("blank region aliases the ambient region")
 	}
 }
+
+func TestAzureScope(t *testing.T) {
+	const id = "01234567-1234-1234-1234-012345678901"
+	for _, s := range []string{"a", "malformed.vault.azure.net", "x--y", "https://example.com", "../other"} {
+		c := Config{Azure: []AzureSubscription{{ID: id, Vaults: []string{s}}}}
+		if c.applyDefaults() == nil {
+			t.Errorf("accepted %s", s)
+		}
+	}
+	c := Config{Azure: []AzureSubscription{{ID: id, Vaults: []string{"Prod-KV"}}}}
+	if err := c.applyDefaults(); err != nil || c.Azure[0].Vaults[0] != "prod-kv" {
+		t.Fatal(err)
+	}
+	c.Azure = append(c.Azure, c.Azure[0])
+	if c.applyDefaults() == nil {
+		t.Fatal("duplicate subscription")
+	}
+}

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secret Compare · Local console</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <svg
+            viewBox="0 0 36 36"
+            width="35"
+            height="35"
+            fill="none"
+            stroke="#55e5c5"
+            stroke-width="3"
+          >
+            <rect x="4" y="5" width="19" height="19" rx="5" />
+            <rect x="13" y="12" width="19" height="19" rx="5" stroke="#fff" />
+            <path d="M13 23h6q4 0 4-5" /></svg
+          >Secret Compare
+        </div>
+        <nav>
+          <button data-tab="overview" class="active">Overview</button
+          ><button data-tab="coverage">Coverage</button
+          ><button data-tab="plan">Remediation</button>
+        </nav>
+        <div class="actions">
+          <button
+            id="import"
+            aria-label="Import report"
+            class="ghost"
+            data-icon="upload"
+          >
+            Import report</button
+          ><input type="file" id="file" accept=".json" hidden /><button
+            id="new"
+            class="bright"
+            data-icon="plus"
+          >
+            New scan
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div id="notice" role="status" hidden></div>
+      <div class="heading">
+        <div>
+          <div class="eyebrow" id="source"></div>
+          <h1 id="title"></h1>
+        </div>
+        <button class="outline" id="export" data-icon="download">
+          Download plan
+        </button>
+      </div>
+      <div id="incomplete" hidden></div>
+      <section id="stats"></section>
+      <section id="overview">
+        <div class="split">
+          <article class="selector">
+            <div class="panelhead">
+              <h2>Reuse groups</h2>
+              <span id="count"></span>
+            </div>
+            <div class="tools">
+              <input
+                id="query"
+                type="search"
+                aria-label="Find groups"
+                placeholder="Search secret, account or vault"
+              /><select aria-label="Filter scope" id="filter">
+                <option value="">All scopes</option>
+                <option>Cross-cloud</option>
+                <option>Cross-account</option>
+                <option>Cross-region</option>
+                <option>Cross-vault</option>
+                <option>Same vault</option>
+              </select>
+            </div>
+            <div id="groups"></div>
+            <div id="paging"></div>
+          </article>
+          <article class="map">
+            <div class="panelhead">
+              <h2>Blast radius</h2>
+              <span id="verified"></span>
+            </div>
+            <div id="summary"></div>
+            <div id="diagram"></div>
+            <div id="legend"></div>
+          </article>
+        </div>
+        <article class="below">
+          <div class="panelhead">
+            <h2 id="locationTitle">Affected secrets</h2>
+            <button id="save" class="link" data-icon="download">
+              Save report
+            </button>
+          </div>
+          <div id="locations"></div>
+        </article>
+      </section>
+      <section hidden id="coverage">
+        <article>
+          <div class="panelhead">
+            <h2>Vault coverage</h2>
+            <span id="coverageStatus"></span>
+          </div>
+          <div id="vaults"></div>
+        </article>
+        <article class="below" id="iam"></article>
+      </section>
+      <section hidden id="plan">
+        <article>
+          <div class="panelhead">
+            <h2>Rotation worklist</h2>
+            <button id="print" class="link">Print / Save PDF</button>
+          </div>
+          <div id="planbody"></div>
+        </article>
+      </section>
+      <footer>
+        <span>Secret Compare · Local console</span><span id="foot"></span>
+      </footer>
+    </main>
+    <dialog id="setup">
+      <form id="scope" autocomplete="off">
+        <div class="panelhead">
+          <h2>Configure scan</h2>
+          <button type="button" id="close" class="link" aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <div class="formbody">
+          <p>
+            Choose one or both clouds. Access comes from the local AWS profile
+            and Microsoft Entra sign-in.
+          </p>
+          <fieldset>
+            <legend>
+              <label
+                ><input id="aws" type="checkbox" checked /> Amazon Web
+                Services</label
+              >
+            </legend>
+            <div id="awsSettings">
+              <div class="row">
+                <label
+                  >Account source<select id="mode">
+                    <option value="explicit">Account IDs</option>
+                    <option value="organization">AWS Organizations</option>
+                  </select></label
+                ><label
+                  >AWS profile<input
+                    id="profile"
+                    placeholder="Default credential chain"
+                /></label>
+              </div>
+              <label id="awsIDs"
+                >Account IDs<input
+                  id="accounts"
+                  placeholder="111122223333, 444455556666"
+              /></label>
+              <label
+                >Role ARN template<input
+                  id="role"
+                  placeholder="arn:aws:iam::{{account_id}}:role/SecretCompareRead" /></label
+              ><small
+                >Leave blank to use the current identity for one account.
+                Organizations requires a template.</small
+              >
+              <div class="row">
+                <label
+                  >External ID (optional)<input
+                    id="external"
+                    type="password" /></label
+                ><label
+                  >Regions<input
+                    id="regions"
+                    disabled
+                    placeholder="us-east-1, eu-west-1"
+                /></label>
+              </div>
+              <label
+                ><input id="all" type="checkbox" checked /> Discover all enabled
+                regions</label
+              >
+              <label
+                ><input id="readonly" type="checkbox" /> Simulate AWS write
+                permissions</label
+              >
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>
+              <label
+                ><input id="azure" type="checkbox" /> Azure Key Vault</label
+              >
+            </legend>
+            <div id="azSettings" hidden>
+              <label
+                >Subscription IDs and optional vault names<textarea
+                  id="subs"
+                  rows="3"
+                  placeholder="Subscription UUID : vault-one, vault-two"
+                ></textarea></label
+              ><small
+                >One subscription per line. Enter a UUID alone for every visible
+                vault in that subscription.</small
+              >
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Comparison</legend>
+            <div class="row">
+              <label
+                >Secret cap<input
+                  id="cap"
+                  type="number"
+                  min="0"
+                  value="0"
+                /><small>0 scans everything in scope</small></label
+              ><label
+                >Minimum bytes<input id="min" type="number" min="0" value="0"
+              /></label>
+            </div>
+            <label
+              ><input id="fields" type="checkbox" /> Compare individual JSON
+              string values</label
+            >
+            <label
+              ><input id="normalize" type="checkbox" /> Normalize JSON and
+              trailing newlines</label
+            >
+            <label
+              ><input id="verify" type="checkbox" /> Verify matches by reading
+              them again</label
+            >
+          </fieldset>
+          <small
+            >The scan reads secret values in the scanner process. Reports
+            include sensitive names and locations. Exported YAML includes any
+            external ID. Keep both files private.</small
+          >
+          <div role="alert" hidden id="formError"></div>
+        </div>
+        <div class="formfoot">
+          <button type="button" class="outline" id="yaml">Save config</button
+          ><button type="button" id="cancel" hidden>Cancel scan</button
+          ><button type="submit" id="start" class="solid">Run scan</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

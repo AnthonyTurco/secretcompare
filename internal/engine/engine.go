@@ -9,6 +9,7 @@ package engine
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ const (
 	CrossAccount Classification = "cross-account"
 	// CrossRegion means members span regions within one account.
 	CrossRegion Classification = "cross-region"
+	CrossVault  Classification = "cross-vault"
 	// SameVault means every member sits in one vault under different names.
 	SameVault Classification = "same-vault"
 )
@@ -35,8 +37,10 @@ func (c Classification) Severity() int {
 		return 0
 	case CrossRegion:
 		return 1
-	default:
+	case CrossVault:
 		return 2
+	default:
+		return 3
 	}
 }
 
@@ -250,13 +254,19 @@ func classify(members []entry) Classification {
 func Classify(members []Location) Classification {
 	accounts := make(map[string]struct{}, len(members))
 	vaults := make(map[string]struct{}, len(members))
+	regions := map[string]bool{}
 	for _, m := range members {
 		accounts[m.AccountID] = struct{}{}
 		vaults[m.VaultID] = struct{}{}
+		if parts := strings.Split(m.VaultID, ":"); len(parts) >= 3 {
+			regions[parts[2]] = true
+		}
 	}
 	switch {
 	case len(accounts) > 1:
 		return CrossAccount
+	case len(vaults) > 1 && len(regions) == 1:
+		return CrossVault
 	case len(vaults) > 1:
 		return CrossRegion
 	default:

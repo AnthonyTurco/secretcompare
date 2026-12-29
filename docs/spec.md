@@ -107,19 +107,20 @@ table holds *digests*, not secrets:
 - A keyed hash with an ephemeral key means a leaked or dumped table is **useless outside the run** —
   no offline dictionary attack, no rainbow table. This matters more, not less, with many accounts:
   the table is now a cross-organisation index of every credential you hold.
-- Plaintext exists only inside the fetch-and-hash step, for the lifetime of a single value.
+- Plaintext is scoped to fetch batches and opt-in verification groups. Verification clears byte comparison copies after each group.
 
 ### Match classification
 
 Every finding is labelled with the shape of its bucket, because the shapes carry different risk:
 
-- **`cross-account`** — members span two or more AWS accounts. Highest severity: the same credential
+- **`cross-account`** — members span multiple accounts or subscriptions. Highest severity: the same credential
   is reachable from more than one security boundary.
 - **`cross-region`** — members span regions within one account.
+- **`cross-vault`** — multiple vaults in one region and subscription.
 - **`same-vault`** — all members live in one vault under different names. One credential with several
   aliases; typically drift or a copy nobody cleaned up.
 
-All three are reported. `--only cross-account|cross-region|same-vault` narrows the *output* only and
+All four are reported. `--only cross-account|cross-region|cross-vault|same-vault` narrows the *output* only and
 never changes what is scanned or hashed.
 
 A bucket is classified by its widest spread: members in accounts A and B, in different regions,
@@ -439,7 +440,7 @@ concurrency problem; it must not leak into comparison logic.
 13. Exit codes: `1` findings, `0` none, `2` error.
 14. With MFA configured, `AssumeRole` carries the configured serial and a token code; without it,
     neither field is sent.
-15. Two assumes obtain two different codes: a code is never reused from startup.
+15. Two assumes using one profile and device share one MFA-authenticated session.
 16. A role needing MFA with no token source and no terminal fails before any network call.
 17. `--max-secrets N` reads exactly N secrets in total, and the affected vaults are marked
     truncated.
@@ -453,13 +454,20 @@ concurrency problem; it must not leak into comparison logic.
 25. A secret with the same value in two accounts, different roles each, is reported as
     `cross-account` with both account IDs.
 
-## 12. Phase 2 preview — Azure Key Vault
+## 12. Azure and cross-cloud scans
 
-Same contract, different provider: enumerate `GET /secrets` with `nextLink`, read the enabled current
-version via `GET /secrets/{name}/{version}`, authenticate via managed identity or federated service
-principal, authorise with `Key Vault Secrets User` only — read data-plane, no write.
+Enumerate selected subscriptions through Resource Manager. Resolve selected
+vaults against inventory and use public Azure Key Vault DNS names. Page secret
+metadata, then read each latest version. A vault is identified by
+`azure:<subscription_id>:<location>:<vault_name>`. Subscriptions count as
+accounts. Same-region reuse across vaults within one subscription is
+`cross-vault`. Both providers feed the same run-wide engine and budgets.
 
-The vault model already fits: an Azure vault is one Key Vault, so `vault_id` is
-`azure:<subscription_id>:<vault_name>`, and a subscription with many vaults maps onto the same
-account-many-regions expansion the AWS provider already performs. Per-vault rate limits are
-materially lower than AWS, so the per-vault worker pool is sized by provider, not globally.
+## 13. Local GUI
+
+The loopback console accepts same-origin requests with a per-process token.
+It runs a separate scanner process with configuration passed on stdin. Secret
+values remain in that process. Local JSON import, coverage, assignment and
+HTML plan generation operate in the browser. Blast radius is the set of
+observed matching locations. Inventory and verification gaps remain visible
+when filtering results.
