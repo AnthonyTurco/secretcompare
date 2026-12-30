@@ -283,6 +283,7 @@ function renderMetrics() {
     .join("");
 }
 function switchTab(next) {
+  if (tab === "advisor" && next !== tab) Advisor.clear();
   tab = next;
   $("saveFiltered").disabled = next === "history" && !baseline;
   document.querySelectorAll("[data-tab]").forEach((b) => {
@@ -295,11 +296,13 @@ function switchTab(next) {
     plan: "Remediation plan",
     reports: "Reports",
     history: "Compare scans",
+    advisor: "AI security advisor",
   }[tab];
   if (tab === "overview") renderGroups();
   else if (tab === "coverage") coverage();
   else if (tab === "plan") renderPlan();
   else if (tab === "reports") renderReports();
+  else if (tab === "advisor") Advisor.render();
   else renderHistory();
 }
 document

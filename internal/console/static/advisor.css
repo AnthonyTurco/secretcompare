@@ -1,0 +1,216 @@
+.advisorHead,
+#aiGroupBar,
+.aiActions,
+.aiBar,
+.aiTotals {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.advisorHead {
+  border-bottom: 1px solid #c6c6c6;
+  margin-bottom: 16px;
+}
+.advisorHead .views {
+  margin: 0;
+  border: none;
+  flex-wrap: wrap;
+}
+.advisorGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(315px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+#aiPanel,
+.askBody,
+#aiThread {
+  padding: 22px;
+  overflow-wrap: anywhere;
+}
+#aiGroup {
+  width: auto;
+  max-width: 50%;
+}
+#aiContent h2 {
+  font-size: 23px;
+  font-weight: 400;
+  margin: 18px 0 6px;
+}
+#aiContent h3 {
+  font-size: 16px;
+  margin: 20px 0 10px;
+}
+#aiContent p,
+#aiModal p {
+  line-height: 1.5;
+  margin: 8px 0;
+}
+#aiContent small,
+.askBody small,
+#aiMode {
+  color: #525252;
+  font-size: 13px;
+}
+.aiBars {
+  max-height: 280px;
+  overflow: auto;
+  margin: 16px 0;
+}
+.aiBar {
+  display: grid;
+  grid-template-columns: 105px 1fr 38px;
+  font-size: 14px;
+  padding: 6px 0;
+}
+.aiBar progress {
+  width: 100%;
+  height: 12px;
+  accent-color: #0f62fe;
+}
+.aiBar progress.azure {
+  accent-color: #8a3ffc;
+}
+.aiBar b {
+  text-align: right;
+}
+.aiNote {
+  background: #f6f2ff;
+  border-left: 3px solid #8a3ffc;
+  padding: 14px 16px;
+  margin: 18px 0;
+}
+.aiNote strong,
+.askPanel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aiNote svg,
+.askPanel h2 svg {
+  color: #6929c4;
+}
+.askPanel {
+  border-top: 3px solid #8a3ffc;
+}
+.askPanel .panelhead,
+.aiTask {
+  border-bottom: 1px solid #e0e0e0;
+}
+#aiThread {
+  max-height: 365px;
+  overflow: auto;
+  padding-block: 0;
+}
+#aiThread p {
+  font-size: 14px;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+#aiThread .question {
+  background: #edf5ff;
+  color: #0043ce;
+  padding: 10px 12px;
+  margin-left: auto;
+  width: fit-content;
+  max-width: 94%;
+}
+#aiPrompts button {
+  color: #0043ce;
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+  padding: 10px 0;
+  font-size: 14px;
+}
+#aiAsk {
+  display: flex;
+  flex-direction: row;
+  margin: 16px 0 8px;
+}
+#aiSend {
+  padding: 10px;
+  min-width: 44px;
+}
+#aiMode {
+  font-weight: 600;
+  margin: 10px 0;
+}
+.aiTask {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  padding: 16px 0;
+}
+.aiTask input {
+  accent-color: #0f62fe;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.aiActions {
+  margin-top: 18px;
+}
+.aiTotals {
+  margin: 16px 0;
+  padding: 16px;
+  background: #edf5ff;
+}
+.aiTotals b {
+  display: block;
+  font-weight: 400;
+  font-size: 26px;
+}
+#aiClose {
+  margin-left: auto;
+  color: white;
+}
+#aiModal {
+  overflow-wrap: anywhere;
+}
+#aiModal pre {
+  font: inherit;
+  white-space: pre-wrap;
+}
+#aiModal .tablewrap {
+  max-height: 52vh;
+}
+@media (max-width: 960px) {
+  .advisorGrid {
+    grid-template-columns: 1fr;
+  }
+  .advisorHead .views button {
+    padding: 10px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 520px) {
+  #aiGroup {
+    max-width: 100%;
+  }
+  .aiBar {
+    grid-template-columns: 95px 1fr 28px;
+  }
+  #aiPanel,
+  .askBody,
+  #aiThread {
+    padding-inline: 14px;
+  }
+}
+@media print {
+  .askPanel,
+  .advisorHead {
+    display: none;
+  }
+  .advisorGrid {
+    display: block;
+  }
+  .aiBars {
+    max-height: none;
+  }
+}

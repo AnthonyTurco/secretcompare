@@ -141,7 +141,7 @@
       ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
       ><a href="#execution">Progress</a><a href="#results">Results</a
       ><a href="#network">Network</a><a href="#analysis">Analysis</a
-      ><a href="#reports">Exchange</a>
+      ><a href="#reports">Exchange</a><a href="#advisor">AI Advisor</a>
     </nav>
     <main>
       <section id="providers">
@@ -507,6 +507,37 @@
         <aside>
           Save any current edits first. Keep files private and never include
           credentials in comments. Import does not contact AWS or Azure.
+        </aside>
+      </section>
+      <section id="advisor">
+        <header>Secret Compare <span>REFERENCE &nbsp; AI ADVISOR</span></header>
+        <h1>Review a finding with Advisor</h1>
+        <p>
+          Select <strong>AI Advisor</strong> and choose a group. Compare the
+          account bars with <strong>View evidence</strong>. The current filters
+          apply. Confirm any environment hints with the owner.
+        </p>
+        <img
+          src="advisor.png"
+          alt="Advisor showing the H1 group across four accounts with model access switched off"
+        />
+        <p>
+          <strong>Built-in guidance</strong> works without a model. In
+          Remediation plan, select actions, review the ticket and save a text
+          draft. Executive brief summarises the filtered report. Nothing is sent
+          to a ticket system.
+        </p>
+        <p>
+          <strong>Optional local model.</strong> Open Data controls, find local
+          models and select a trusted Ollama chat model. Ask “Show P1 groups in
+          Azure”. Review the proposed filters and calculated counts before
+          applying them.
+        </p>
+        <aside>
+          Ollama receives the question as typed. Advice can include summary
+          counts and flags. Never enter credentials, console links or inventory
+          details. Model suggestions may be wrong. Check the evidence before
+          acting.
         </aside>
       </section>
     </main>

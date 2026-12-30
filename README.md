@@ -164,7 +164,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.3.3
+image=ghcr.io/anthonyturco/secretcompare:0.4.0
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
@@ -366,6 +366,20 @@ a clean result.
 
 `--format table` (default), `json`, `csv`, or Excel (`xlsx`). `--out FILE` writes to a file created
 `0600` instead of stdout.
+
+### AI Advisor
+
+Open **AI Advisor** after a scan or import. The example dashboard works too. The selected view stays in scope. Review account counts and evidence, select remediation tasks for a downloadable ticket draft, or download an executive brief. These use built-in rules and templates. No model is required and no tickets are submitted.
+
+![AI Advisor with built-in guidance](docs/images/ai-advisor.png)
+
+**Ask Advisor** starts with local keyword matching. For natural-language questions, start a trusted local Ollama server with a chat model that supports structured output. Open **Data controls → Find local models**, choose the model and select **Apply for this session**. Choose **Built-in only** to disable it. The app never downloads models. Tested with `qwen2.5:14b` on synthetic data.
+
+- Ask “Show P1 groups with Azure locations”, “Find groups shared across at least 3 accounts” or “Which teams should investigate?”.
+- Check proposed conditions before applying. The model may misinterpret or omit a condition. The reporting engine calculates counts and only applies filters on request. For exact identifiers use the dashboard filters. Questions are independent. New chat clears the visible exchange.
+- The native console contacts `127.0.0.1:11434`. In a container, loopback refers to the container network namespace. For a trusted Docker Desktop host, add `-e SECRETCOMPARE_OLLAMA_HOST=host.docker.internal` before the image name if the host service is reachable. Avoid exposing Ollama to the public network.
+- The console sends the typed question verbatim to Ollama. Advice requests also include counts, priority and flags for verification, assignment, scope and inferred environment boundaries. The app does not append account IDs, secret names, digests, notes or prior chat. Never type sensitive data. Review the server's logging and network settings. Entries advertised as remote or named with “cloud” are excluded. The application cannot verify the behaviour of a third-party server.
+- Review advice against scan evidence and coverage. Advisor cannot establish compromise, change vaults or perform rotations.
 
 ### Reuse network
 

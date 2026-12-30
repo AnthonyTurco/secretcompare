@@ -170,7 +170,7 @@ const { chromium } = require("playwright-core"),
     assert(
       await guide.evaluate(
         () =>
-          document.images.length === 11 &&
+          document.images.length === 12 &&
           [...document.images].every((i) => i.naturalWidth > 0),
       ),
     );
@@ -201,6 +201,77 @@ const { chromium } = require("playwright-core"),
     await click("save");
     const sample = JSON.parse(await download("json", tmp + "/example.json"));
 
+    const advisorCalls = [];
+    await p.route("**/api/advisor", async (route) => {
+      const data = route.request().postDataJSON();
+      advisorCalls.push(data);
+      await route.fulfill({
+        json: data.question
+          ? {
+              guidance: "Review <script>example</script>",
+              filters: { risk: "P1", provider: "Azure" },
+            }
+          : ["fixture:local"],
+      });
+    });
+    await p.click('[data-tab="advisor"]');
+    assert.match(
+      await p.innerText("#aiContent"),
+      /production and non-production/,
+    );
+    await p.locator("#aiPrompts button").first().click();
+    assert.match(await p.innerText("#aiThread"), /Reuse alone/);
+    assert.equal(advisorCalls.length, 0);
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      await p.mouse.move(0, 0);
+      await p.screenshot({
+        path: "docs/images/ai-advisor.png",
+        clip: { x: 0, y: 0, width: 1380, height: 1250 },
+      });
+    }
+    await click("aiEvidence");
+    assert.equal(await p.locator("#aiModal tbody tr").count(), 7);
+    await click("aiClose");
+    await click("aiReview");
+    await p.locator(".aiTask input").first().uncheck();
+    await click("aiDraft");
+    const ticket = await download("aiTicket", tmp + "/ticket.txt");
+    assert.equal(ticket.split("☐").length, 4);
+    assert(!ticket.includes("prod/payments/db"));
+    await click("aiClose");
+    await click("aiBrief");
+    const brief = await download("aiDownload", tmp + "/brief.txt");
+    assert.match(brief, /23 distinct matching locations/);
+    await click("aiRisk");
+    await click("aiControls");
+    await click("aiDiscover");
+    await p.selectOption("#aiModel", "fixture:local");
+    await click("aiEnable");
+    await p.fill("#aiQuestion", "Show P1 in Azure");
+    await click("aiSend");
+    await p.waitForSelector("#aiThread button");
+    assert(!JSON.stringify(advisorCalls).includes("prod/payments/db"));
+    assert(!JSON.stringify(advisorCalls).includes("184205731609"));
+    assert.equal(advisorCalls[1].facts.groups, 7);
+    assert.equal(await p.locator("#aiThread script").count(), 0);
+    assert.match(
+      await p.innerText("#aiThread"),
+      /2 groups · 5 affected secrets/,
+    );
+    assert.equal(await p.locator("#stats .number").nth(2).innerText(), "23");
+    await p.click("#aiThread button");
+    assert.equal(await p.locator("#stats .number").nth(2).innerText(), "5");
+    await p.click('[data-tab="advisor"]');
+    await click("aiEvidence");
+    assert.equal(await p.locator("#aiModal tbody tr").count(), 3);
+    await click("aiClose");
+    await click("aiControls");
+    await p.selectOption("#aiModel", "");
+    await click("aiEnable");
+    await p.fill("#query", "no-match-987");
+    assert.match(await p.innerText("#aiContent"), /No matching/);
+    await click("clearAll");
+    await p.click('[data-tab="overview"]');
     const extractRows = async (trigger = "saveFiltered") => {
       await click(trigger);
       const result = JSON.parse(
