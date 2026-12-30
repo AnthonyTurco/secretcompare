@@ -10,14 +10,12 @@ function fixture() {
       scanned: i === 2 ? 0 : 3,
     }),
   );
-  const members = coverage
-    .slice(0, 2)
-    .map((c, i) => ({
-      account_id: c.account_id,
-      vault_id: c.vault_id,
-      secret_name: i ? "test/service" : "prod/service",
-      last_changed: i ? undefined : "2026-01-01T00:00:00Z",
-    }));
+  const members = coverage.slice(0, 2).map((c, i) => ({
+    account_id: c.account_id,
+    vault_id: c.vault_id,
+    secret_name: i ? "test/service" : "prod/service",
+    last_changed: i ? undefined : "2026-01-01T00:00:00Z",
+  }));
   return {
     meta: { finished: "2026-02-01T00:00:00Z", incomplete: true },
     coverage,
@@ -85,4 +83,25 @@ test("Comparison ignores labels, order and digests, preserves multiplicity and f
   b.findings[0].members[0].secret_name = "new";
   assert.equal(R.compare(a, b).absent.length, 1);
   assert.equal(R.compare(a, b).added.length, 2);
+});
+test("Network counts groups once per pair across clouds and bounds large networks", () => {
+  const f = fixture().findings[0];
+  f.members.push({ ...f.members[0], secret_name: "other" });
+  const second = { ...f, label: "H2", members: [...f.members].reverse() };
+  const graph = R.network([f, second]);
+  assert.equal(graph.edges.length, 1);
+  assert.equal(graph.edges[0].groups.length, 2);
+  assert.equal(graph.nodes.get("a").shared, 2);
+  const members = Array.from({ length: 2000 }, (_, i) => ({
+    account_id: String(i),
+    vault_id: "aws:" + i + ":west",
+  }));
+  const large = R.network([{ members }], "31");
+  assert.equal(large.center.id, "31");
+  assert.equal(large.edges.length, 1999);
+  assert(large.edges.every((e) => e.a === "31" && e.b !== "31"));
+  assert.equal(
+    R.network([{ members: [members[0], members[0]] }]).edges.length,
+    0,
+  );
 });

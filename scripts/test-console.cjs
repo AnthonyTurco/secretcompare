@@ -67,7 +67,7 @@ const { chromium } = require("playwright-core"),
     await p.goto(url);
     await p.waitForSelector(".group");
     await p.evaluate(() => document.fonts.ready);
-    for (const id of ["radius", "matrix", "radius"]) {
+    for (const id of ["radius", "matrix", "network", "radius"]) {
       await p.click("#" + id);
       const active = await p.evaluate(() =>
         [...document.querySelectorAll("#overview .views button")]
@@ -77,10 +77,23 @@ const { chromium } = require("playwright-core"),
           .map((b) => b.id),
       );
       assert.deepStrictEqual(active, [id]);
-      assert(await p.isVisible(id === "matrix" ? "#exposure" : "#groups"));
+      assert(
+        await p.isVisible(
+          id === "network"
+            ? "#networkPanel"
+            : id === "matrix"
+              ? "#exposure"
+              : "#groups",
+        ),
+      );
       if (process.env.UPDATE_SCREENSHOTS === "1") {
         await p.mouse.move(0, 0);
-        const name = id === "matrix" ? "account-matrix" : "secret-reuse";
+        const name =
+          id === "network"
+            ? "reuse-network"
+            : id === "matrix"
+              ? "account-matrix"
+              : "secret-reuse";
         await p.screenshot({
           path: "docs/images/" + name + ".png",
           clip: { x: 0, y: 0, width: 1380, height: 1090 },
@@ -105,7 +118,7 @@ const { chromium } = require("playwright-core"),
     assert(
       await guide.evaluate(
         () =>
-          document.images.length === 10 &&
+          document.images.length === 11 &&
           [...document.images].every((i) => i.naturalWidth > 0),
       ),
     );
@@ -136,6 +149,48 @@ const { chromium } = require("playwright-core"),
     await click("save");
     const sample = JSON.parse(await download("json", tmp + "/example.json"));
 
+    await click("network");
+    assert.equal(await p.locator("[data-node]").count(), 5);
+    assert.equal(await p.locator("[data-edge]").count(), 8);
+    await p.locator("[data-edge]").first().press("Enter");
+    assert.equal(await p.locator("#focusGroup option").count(), 2);
+    await p.selectOption("#focusGroup", "1");
+    assert.equal(await p.locator("#locations tbody tr").count(), 4);
+    assert.equal(await p.locator("[data-edge].related").count(), 2);
+    await p.locator("[data-node]").first().click();
+    assert.equal(await p.locator("[data-node]").count(), 5);
+    await click("resetNetwork");
+    await p.fill("#query", "dev/crm");
+    assert.equal(await p.locator("[data-node]").count(), 1);
+    assert.equal(await p.locator("[data-edge]").count(), 0);
+    await p.fill("#query", "no-such-secret");
+    assert.equal(await p.locator("#locations tbody tr").count(), 0);
+    await p.fill("#query", "");
+    await p.setViewportSize({ width: 375, height: 780 });
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= 375));
+    await p.setViewportSize({ width: 1380, height: 1290 });
+    await p.evaluate(() => {
+      const data = demo();
+      for (let i = 0; i < 5; i++) {
+        const account_id = "extra" + i,
+          vault_id = "aws:" + account_id + ":us-east-1";
+        data.coverage.push({ account_id, vault_id, status: "ok", scanned: 1 });
+        data.meta.secrets_scanned++;
+        data.findings[0].members.push({
+          account_id,
+          vault_id,
+          secret_name: "example",
+        });
+      }
+      load(data, true);
+    });
+    assert.equal(await p.locator("[data-node]").count(), 6);
+    await click("netNext");
+    assert.equal(await p.locator("[data-node]").count(), 5);
+    await click("netPrev");
+    await p.evaluate(() => load(demo(), true));
+    await click("netRadius");
+    assert(await p.isVisible("#diagram"));
     await click("matrix");
     await p.click("button.heat");
     assert.equal(await p.locator("#locations tbody tr").count(), 3);

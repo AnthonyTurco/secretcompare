@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/views.css" />
     <script src="/reporting.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/network.js" defer></script>
     <script src="/views.js" defer></script>
     <script src="/exchange.js" defer></script>
     <script src="/wizard.js" defer></script>
@@ -98,7 +99,15 @@
         <div class="views" role="group" aria-label="Overview display">
           <button id="radius" aria-pressed="true">Blast radius</button
           ><button id="matrix" aria-pressed="false">Account matrix</button>
+          <button id="network" aria-pressed="false">Reuse network</button>
         </div>
+        <article id="networkPanel" hidden>
+          <div class="panelhead">
+            <h2>Reuse network</h2>
+            <button class="link" id="resetNetwork">Reset network</button>
+          </div>
+          <div id="networkContent"></div>
+        </article>
         <div class="split" id="analysis">
           <article class="selector">
             <div class="panelhead">

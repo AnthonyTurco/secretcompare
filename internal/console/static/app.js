@@ -319,12 +319,18 @@ function table(head, rows) {
 const pageSize = 7;
 $("configure").onclick = () => $("new").click();
 $("remediate").onclick = () => switchTab("plan");
-for (const id of ["matrix", "radius"]) {
+const displays = ["matrix", "radius", "network"];
+for (const id of displays) {
   $(id).onclick = () => {
     const matrix = id === "matrix";
     $("analysis").classList.toggle("wide", matrix);
-    $("matrix").setAttribute("aria-pressed", String(matrix));
-    $("radius").setAttribute("aria-pressed", String(!matrix));
+    for (const mode of displays)
+      $(mode).setAttribute("aria-pressed", String(mode === id));
+    $("analysis").hidden = id === "network";
+    $("networkPanel").hidden = id !== "network";
+    if (id !== "network" && groups.includes(selected))
+      page = Math.floor(groups.indexOf(selected) / pageSize);
+
     $("groupTitle").textContent = matrix ? "Account exposure" : "Reuse groups";
     $("exposure").hidden = !matrix;
     $("groups").hidden = matrix;
@@ -410,6 +416,10 @@ function renderMatrix(visible) {
     };
 }
 function renderGroups() {
+  if (!$("networkPanel").hidden) {
+    renderNetwork();
+    return;
+  }
   const items = groups;
   const visible = items.slice(page * pageSize, (page + 1) * pageSize);
   if (!visible.includes(selected)) selected = visible[0];
@@ -472,6 +482,7 @@ function renderGroups() {
   renderMap();
 }
 function renderMap() {
+  if (!$("networkPanel").hidden) return;
   const f = selected;
   $("remediate").hidden = !f;
   $("legend").innerHTML =

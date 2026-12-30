@@ -17,7 +17,7 @@ Secret Compare JSON, CSV and Excel reports from the CLI.
 ![Blast radius of one value found in seven secrets across two AWS accounts and two Azure subscriptions](docs/images/secret-reuse.png)
 
 *The built-in example uses synthetic data. Group H1 spans six vaults.
-[See the account matrix](docs/images/account-matrix.png) to compare reuse groups.*
+[See the account matrix](docs/images/account-matrix.png) to compare reuse groups or [explore the reuse network](docs/images/reuse-network.png).*
 
 <details>
 <summary>Example CLI output</summary>
@@ -162,7 +162,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.3.0
+image=ghcr.io/anthonyturco/secretcompare:0.3.1
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
@@ -364,6 +364,12 @@ a clean result.
 
 `--format table` (default), `json`, `csv`, or Excel (`xlsx`). `--out FILE` writes to a file created
 `0600` instead of stdout.
+
+### Reuse network
+
+Choose **Overview → Reuse network** to see which accounts and subscriptions share credentials. Each line counts distinct groups shared by a pair. Thicker lines mean more shared groups. Select a line to review its groups, then choose one to highlight connected accounts and see the affected secret names below. A single group spanning four accounts creates six connections. Counting lines would overstate the number of reused values.
+
+Select an account to focus on its neighbours. Above six affected accounts the graph starts in focus mode, with five neighbours per page. Use **Account focus** to switch accounts, including those with only internal reuse. **Open blast radius** shows the selected group across accounts. Coverage and verification still matter. The view uses report metadata and never needs the secret values.
 
 ### Filter findings and compare scans
 

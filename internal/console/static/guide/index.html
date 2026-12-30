@@ -140,7 +140,8 @@
       ><a href="#discovery">Discovery</a><a href="#scope">Scope</a
       ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
       ><a href="#execution">Progress</a><a href="#results">Results</a
-      ><a href="#analysis">Analysis</a><a href="#reports">Exchange</a>
+      ><a href="#network">Network</a><a href="#analysis">Analysis</a
+      ><a href="#reports">Exchange</a>
     </nav>
     <main>
       <section id="providers">
@@ -402,6 +403,38 @@
           Coordinate replacement credentials with each owner, update consumers,
           retire the old value and rescan the same scope. Protect reports and
           plans because they identify sensitive names and locations.
+        </aside>
+      </section>
+      <section id="network">
+        <header>Secret Compare <span>REFERENCE &nbsp; NETWORK</span></header>
+        <h1>Trace reuse between accounts</h1>
+        <p>
+          Open <strong>Overview → Reuse network</strong>. Each card represents
+          an AWS account or Azure subscription. Its count includes all matching
+          groups in that account, including groups entirely within it.
+        </p>
+        <img
+          src="network.png"
+          alt="Five connected accounts with group H1 highlighted across four of them"
+        />
+        <p>
+          Thicker lines mean more groups shared by that pair. Select a line or
+          choose a <strong>Connection</strong>. Choose a
+          <strong>Reuse group</strong> to highlight its accounts in blue. Scroll
+          down to see affected secret names and locations. Check verification
+          before acting.
+        </p>
+        <p>
+          Select a card to focus on its neighbours. With more than six accounts
+          the view starts in focus mode. Page through five neighbours at a time
+          or choose a different account.
+          <strong>Open blast radius</strong> follows the selected group across
+          the estate.
+        </p>
+        <aside>
+          H1 appears in four accounts, producing six pairwise connections. Count
+          it once when planning remediation. The graph shows observed reuse. It
+          cannot determine which applications use those credentials.
         </aside>
       </section>
       <section id="analysis">

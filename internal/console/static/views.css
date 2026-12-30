@@ -253,3 +253,111 @@ button.branch {
     overflow-wrap: anywhere;
   }
 }
+#overview .views {
+  flex-wrap: wrap;
+}
+.networkGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  border-top: 1px solid #e0e0e0;
+}
+.networkCanvas {
+  overflow: auto;
+  background: radial-gradient(#e0e0e0 1px, transparent 1px) 0 0/16px 16px;
+}
+.networkCanvas svg {
+  display: block;
+  min-width: 555px;
+  width: 100%;
+  max-height: 455px;
+  font:
+    14px Plex,
+    sans-serif;
+}
+.networkCanvas g {
+  cursor: pointer;
+}
+.networkCanvas .wire {
+  stroke: #8d8d8d;
+}
+.networkCanvas .related .wire {
+  stroke: #4589ff;
+}
+.networkCanvas .picked .wire {
+  stroke: #002d9c;
+  stroke-dasharray: 8 3;
+}
+.networkCanvas g:hover .wire,
+.networkCanvas g:focus-visible .wire {
+  stroke: #007d79;
+}
+.networkCanvas g:hover rect:first-of-type,
+.networkCanvas g:focus-visible rect:first-of-type {
+  stroke: #007d79;
+  stroke-width: 3;
+}
+.networkKey,
+.networkPages {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #525252;
+  padding: 0 16px;
+}
+.networkKey span {
+  border-left: 5px solid #0043ce;
+  padding-left: 6px;
+}
+.networkKey span + span {
+  border-color: #6929c4;
+}
+.networkDetail {
+  background: #f4f4f4;
+  padding: 16px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.networkDetail label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.networkDetail select {
+  min-width: 0;
+  width: 100%;
+  height: 40px;
+  border: 0;
+  border-bottom: 1px solid #8d8d8d;
+  background: white;
+  padding: 6px;
+}
+.networkInfo {
+  padding: 14px;
+  background: #edf5ff;
+  border-left: 3px solid #0f62fe;
+  overflow-wrap: anywhere;
+}
+.networkInfo p {
+  margin: 6px 0;
+}
+.networkDetail .link {
+  align-self: flex-start;
+}
+@media (max-width: 970px) {
+  .networkGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  #overview .views button {
+    padding: 10px 7px;
+    font-size: 12px;
+  }
+  .networkCanvas svg {
+    min-width: 520px;
+  }
+}
