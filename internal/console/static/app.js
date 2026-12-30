@@ -113,6 +113,8 @@ function demo() {
     findings,
   };
 }
+let detailFocus = null,
+  visibleLocations = [];
 let doc,
   groups,
   allGroups,
@@ -252,8 +254,8 @@ function renderMetrics() {
     [
       "Reused values",
       groups.length,
-      plural(groups.filter((f) => accounts(f).length > 1).length, "group") +
-        " across accounts",
+      plural(groups.filter((f) => priority(f) === 1).length, "group") +
+        (isFiltered() ? " originally across accounts" : " across accounts"),
       "links",
     ],
     ["Affected secrets", n, "Distinct secret locations", "key"],
@@ -282,6 +284,7 @@ function renderMetrics() {
 }
 function switchTab(next) {
   tab = next;
+  $("saveFiltered").disabled = next === "history" && !baseline;
   document.querySelectorAll("[data-tab]").forEach((b) => {
     b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false");
     $(b.dataset.tab).hidden = b.dataset.tab !== tab;
@@ -322,6 +325,7 @@ $("remediate").onclick = () => switchTab("plan");
 const displays = ["matrix", "radius", "network"];
 for (const id of displays) {
   $(id).onclick = () => {
+    detailFocus = null;
     const matrix = id === "matrix";
     $("analysis").classList.toggle("wide", matrix);
     for (const mode of displays)
@@ -416,6 +420,8 @@ function renderMatrix(visible) {
     };
 }
 function renderGroups() {
+  visibleLocations = [];
+  if (detailFocus === "account") detailFocus = null;
   if (!$("networkPanel").hidden) {
     renderNetwork();
     return;
@@ -454,6 +460,7 @@ function renderGroups() {
     (b, i) =>
       (b.onclick = () => {
         selected = visible[i];
+        detailFocus = "group";
         buttons.forEach((button) =>
           button.setAttribute("aria-pressed", String(button === b)),
         );
@@ -504,6 +511,8 @@ function renderMap() {
           : "No reuse found in the scanned scope.") +
       "</div>";
     $("locations").innerHTML = "";
+    $("save").hidden = true;
+    visibleLocations = [];
     return;
   }
   const ids = accounts(f);
@@ -628,11 +637,26 @@ function renderMap() {
   }
   showLocations(f);
 }
-function showLocations(f, id) {
-  const members = id ? f.members.filter((m) => m.account_id === id) : f.members;
+
+function showLocations(f, id, networkIDs) {
+  if (id) detailFocus = "account";
+  const ids = id ? [id] : networkIDs;
+  const members = ids
+    ? f.members.filter((m) => ids.includes(m.account_id))
+    : f.members;
+  $("save").hidden = false;
+  visibleLocations = members;
+  $("locationTitle").textContent =
+    "Affected secrets · " +
+    f.label +
+    (members.length !== originalGroup(f).members.length
+      ? " · " + members.length + " of " + originalGroup(f).members.length
+      : "");
+  $("save").textContent =
+    id || isFiltered() || detailFocus ? "Save shown rows" : "Save report";
   $("locations").innerHTML =
     (id
-      ? '<button class="link" id="allLocations">Show all locations</button>'
+      ? '<button class="link" id="allLocations">Show group locations</button>'
       : "") +
     table(
       [
@@ -657,7 +681,10 @@ function showLocations(f, id) {
       ]),
     );
   if (id) {
-    $("allLocations").onclick = () => showLocations(f);
+    $("allLocations").onclick = () => {
+      detailFocus = "group";
+      showLocations(f);
+    };
     $("allLocations").focus();
   }
 }

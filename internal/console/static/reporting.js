@@ -5,8 +5,11 @@ const region = (m) => m.vault_id.split(":")[2] || "Unknown";
 const vault = (m) => m.vault_id.split(":").slice(3).join(":") || region(m);
 const accounts = (f) => uniq(f.members.map((m) => m.account_id));
 const vaults = (f) => uniq(f.members.map((m) => m.vault_id));
+// Retain original risk and comparison identity without serialising hidden members.
+const originals = new WeakMap();
+const originalGroup = (f) => originals.get(f) || f;
 const category = (f) =>
-  uniq(f.members.map(cloud)).length > 1
+  uniq(originalGroup(f).members.map(cloud)).length > 1
     ? "Cross-cloud"
     : {
         "cross-account": "Cross-account",
@@ -21,7 +24,11 @@ const status = (f) =>
       : "Verified"
     : "Unverified";
 const priority = (f) =>
-  accounts(f).length > 1 ? 1 : vaults(f).length > 1 ? 2 : 3;
+  accounts(originalGroup(f)).length > 1
+    ? 1
+    : vaults(originalGroup(f)).length > 1
+      ? 2
+      : 3;
 
 // Pure query functions. Inputs are reports and declarative filters, never code.
 const Reporting = (() => {
@@ -85,7 +92,8 @@ const Reporting = (() => {
             : "Upcoming";
   const locationKey = (m) =>
     JSON.stringify([m.account_id, m.vault_id, m.secret_name]);
-  const groupKey = (f) => JSON.stringify(f.members.map(locationKey).sort());
+  const groupKey = (f) =>
+    JSON.stringify(originalGroup(f).members.map(locationKey).sort());
   function compare(current, baseline) {
     // Match multisets of locations. Labels and per-run digests are not stable.
     const counts = new Map();
@@ -135,7 +143,7 @@ const Reporting = (() => {
             (k !== "before" || /^\d{4}-\d\d-\d\d$/.test(v))),
     );
   }
-  function select(report, query, date = today()) {
+  function select(report, query, date = today(), matchingOnly = false) {
     if (!validate(query)) throw Error("Invalid report filters.");
     const q = query,
       findings = report.findings || [],
@@ -166,7 +174,8 @@ const Reporting = (() => {
         ? !Number.isFinite(days) || days < 0
         : days >= Number(q.age);
     }
-    const matches = findings.filter((f) => {
+    const matches = [];
+    for (const f of findings) {
       const a = Object.hasOwn(report.remediation || {}, f.label)
         ? report.remediation[f.label]
         : {};
@@ -183,9 +192,9 @@ const Reporting = (() => {
         (q.due && q.due !== due(a, date)) ||
         (q.before && (!a.due || a.due > q.before))
       )
-        return false;
+        continue;
       const labelMatch = !term || f.label.toLowerCase().includes(term);
-      return f.members.some(
+      const members = f.members.filter(
         (m) =>
           scope(m) &&
           (!q.environment || q.environment === environment(m)) &&
@@ -195,7 +204,13 @@ const Reporting = (() => {
               v?.toLowerCase().includes(term),
             )),
       );
-    });
+      if (!members.length) continue;
+      if (matchingOnly && members.length !== f.members.length) {
+        const visible = { ...f, members };
+        originals.set(visible, f);
+        matches.push(visible);
+      } else matches.push(f);
+    }
     const included = new Set(matches.flatMap(vaults));
     const locationOnly =
       q.provider !== "Cross-cloud" &&
@@ -297,6 +312,7 @@ const Reporting = (() => {
     today,
     compare,
     select,
+    project: (report, q, date) => select(report, q, date, true),
     validate,
     locationKey,
   };

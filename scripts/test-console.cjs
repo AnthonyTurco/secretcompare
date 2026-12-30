@@ -201,13 +201,29 @@ const { chromium } = require("playwright-core"),
     await click("save");
     const sample = JSON.parse(await download("json", tmp + "/example.json"));
 
+    const extractRows = async (trigger = "saveFiltered") => {
+      await click(trigger);
+      const result = JSON.parse(
+        await download("filteredJSON", tmp + "/filtered.json"),
+      );
+      await click("closeFiltered");
+      return result;
+    };
     await click("network");
     assert.equal(await p.locator("[data-node]").count(), 5);
     assert.equal(await p.locator("[data-edge]").count(), 8);
     await p.locator("[data-edge]").first().press("Enter");
     assert.equal(await p.locator("#focusGroup option").count(), 2);
+    const connection = await extractRows();
+    assert.equal(
+      new Set(
+        connection.rows.map((r) => r[connection.columns.indexOf("Account")]),
+      ).size,
+      2,
+    );
     await p.selectOption("#focusGroup", "1");
-    assert.equal(await p.locator("#locations tbody tr").count(), 4);
+    assert.equal(await p.locator("#locations tbody tr").count(), 3);
+    assert.equal((await extractRows()).rows.length, 3);
     assert.equal(await p.locator("[data-edge].related").count(), 2);
     await p.locator("[data-node]").first().click();
     assert.equal(await p.locator("[data-node]").count(), 5);
@@ -246,6 +262,8 @@ const { chromium } = require("playwright-core"),
     await click("matrix");
     await p.click("button.heat");
     assert.equal(await p.locator("#locations tbody tr").count(), 3);
+    assert.equal((await extractRows()).rows.length, 3);
+    assert.equal((await extractRows("save")).rows.length, 3);
     await click("allLocations");
     assert.equal(await p.locator("#locations tbody tr").count(), 7);
     await click("radius");
@@ -255,8 +273,36 @@ const { chromium } = require("playwright-core"),
     await p.selectOption("#facet-risk", "P1");
     await p.selectOption("#facet-provider", "Azure");
     assert.equal(await p.locator(".group").count(), 2);
+    assert.equal(await p.locator("#locations tbody tr").count(), 3);
+    assert.equal(await p.locator("#stats .number").nth(2).innerText(), "5");
+    assert.equal((await extractRows("save")).rows.length, 3);
+    const azure = await extractRows();
+    assert.equal(azure.rows.length, 5);
+    assert(
+      azure.rows.every(
+        (r) =>
+          r[azure.columns.indexOf("Cloud")] === "Azure" &&
+          r[azure.columns.indexOf("Priority")] === "P1",
+      ),
+    );
+    await click("saveFiltered");
+    const csvRows = await download("filteredCSV", tmp + "/rows.csv");
+    assert.equal(csvRows.trim().split("\n").length, 6);
+    assert(!csvRows.includes("prod/payments/db"));
+    await download("filteredXLSX", tmp + "/rows.xlsx");
+    const htmlRows = await download("filteredHTML", tmp + "/rows.html");
+    assert(!htmlRows.includes("prod/payments/db"));
+    await click("closeFiltered");
+    await p.click('[data-tab="coverage"]');
+    assert.equal((await extractRows()).rows.length, 3);
+    await p.click('[data-tab="plan"]');
+    assert.equal((await extractRows()).rows.length, 5);
+    await p.click('[data-tab="overview"]');
     await p.selectOption("#facet-environment", "Production");
     assert.equal(await p.locator(".group").count(), 0);
+    await click("saveFiltered");
+    assert(await p.isDisabled("#filteredCSV"));
+    await click("closeFiltered");
     await p.selectOption("#facet-environment", "");
     await click("toggleFilters");
     await click("savedViews");
@@ -288,7 +334,9 @@ const { chromium } = require("playwright-core"),
         printBackground: true,
       });
     }
+    assert.equal((await extractRows()).rows.length, 2);
     await click("operational");
+    assert.equal((await extractRows()).rows.length, 5);
     assert.equal(await p.locator("#reportBody .work").count(), 2);
     await click("formats");
     await p.selectOption("#exportScope", "all");
@@ -321,6 +369,9 @@ const { chromium } = require("playwright-core"),
     await p.click('[data-tab="history"]');
     await p.setInputFiles("#baselineFile", tmp + "/example.json");
     await p.waitForSelector("#forget");
+    const diffRows = await extractRows();
+    assert.equal(diffRows.rows.length, 5);
+    assert(diffRows.rows.every((r) => r.includes("Recurring")));
     assert.deepStrictEqual(
       await p
         .locator("#comparison table")

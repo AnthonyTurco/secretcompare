@@ -1,6 +1,8 @@
 "use strict";
-let networkFocus, networkEdge, networkPage;
+let networkFocus, networkEdge, networkPage, networkSelection;
 function resetNetwork() {
+  networkSelection = null;
+  detailFocus = null;
   networkFocus = null;
   networkEdge = null;
   networkPage = 0;
@@ -21,12 +23,18 @@ function renderNetwork() {
       '<div class="empty">No matching groups. Review the filters and coverage.</div>';
     selected = undefined;
     $("locations").replaceChildren();
+    $("save").hidden = true;
     $("locationTitle").textContent = "Affected secrets";
     return;
   }
   const size = 5;
   const edge = networkEdge == null ? null : edges[networkEdge];
   const subset = edge?.groups || center?.groups || groups;
+  networkSelection = edge
+    ? { ids: [edge.a, edge.b], groups: subset }
+    : center
+      ? { ids: [center.id], groups: subset }
+      : null;
   if (!subset.includes(selected)) selected = subset[0];
   if (center && !edge) {
     const first = edges.findIndex((e) => e.groups.includes(selected));
@@ -189,20 +197,26 @@ function renderNetwork() {
     plural(highlights.size, "account") +
     " and " +
     plural(vaults(selected).length, "vault") +
-    '</p><small>All locations appear below. One group can connect several pairs.</small></div><button class="link" id="netRadius">Open blast radius →</button></div></div>';
+    '</p><small>Matching locations appear below. One group can connect several pairs.</small></div><button class="link" id="netRadius">Open blast radius →</button></div></div>';
   $("locationTitle").textContent = "Affected secrets · " + selected.label;
-  showLocations(selected);
+  showLocations(
+    selected,
+    null,
+    networkEdge != null || networkFocus ? networkSelection?.ids : null,
+  );
   function redraw(id) {
     renderNetwork();
     $(id).focus({ preventScroll: true });
   }
   function focusAccount(id) {
+    detailFocus = id ? "network" : null;
     networkFocus = id;
     networkEdge = null;
     networkPage = 0;
     redraw("focusAccount");
   }
   function focusEdge(i) {
+    detailFocus = i != null || center ? "network" : null;
     networkEdge = i;
     networkPage = center && i !== null ? Math.floor(i / size) : 0;
     redraw("focusEdge");
@@ -212,6 +226,7 @@ function renderNetwork() {
     $("focusEdge").onchange = (e) =>
       focusEdge(e.target.value === "" ? null : Number(e.target.value));
   $("focusGroup").onchange = (e) => {
+    detailFocus = "group";
     selected = subset[Number(e.target.value)];
     redraw("focusGroup");
   };

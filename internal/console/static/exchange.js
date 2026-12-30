@@ -65,7 +65,7 @@
     showSummary(exporting);
   }
   $("exportScope").onchange = chooseExport;
-  $("formats").onclick = $("save").onclick = () => {
+  $("formats").onclick = () => {
     $("exportScope").value = "view";
     chooseExport();
   };

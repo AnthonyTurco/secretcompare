@@ -105,3 +105,21 @@ test("Network counts groups once per pair across clouds and bounds large network
     0,
   );
 });
+test("Projected details exclude other locations without changing risk or comparison identity", () => {
+  const d = fixture(),
+    q = { provider: "Azure", risk: "P1" };
+  const v = R.project(d, q);
+  assert.equal(v.findings[0].members.length, 1);
+  assert.equal(v.findings[0].members[0].account_id, "b");
+  assert.equal(v.coverage.length, 1);
+  assert.equal(v.meta.secrets_scanned, 3);
+  assert(!JSON.stringify(v).includes("prod/service"));
+  assert.equal(
+    R.project(d, { ...q, environment: "Production" }).findings.length,
+    0,
+  );
+  const b = fixture();
+  b.findings[0].members[0].secret_name = "other";
+  assert.equal(R.compare(v, R.project(b, q)).same.length, 0);
+  assert.equal(R.select(d, q).findings[0].members.length, 2);
+});

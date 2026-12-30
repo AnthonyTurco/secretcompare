@@ -164,7 +164,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.3.2
+image=ghcr.io/anthonyturco/secretcompare:0.3.3
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
@@ -375,7 +375,7 @@ Select an account to focus on its neighbours. Above six affected accounts the gr
 
 ### Filter findings and compare scans
 
-Select an account in **Blast radius** or a numbered **Account matrix** cell to inspect its affected locations. Use **Filters** to combine clouds, accounts, regions, coverage, priority, verification, minimum group size, owner, status and deadlines. One location must satisfy all location criteria. Every matching group includes **all** its locations, even in exports. Scanned counts cover the included vaults. Filters are unsuitable for restricting access to inventory.
+Select an account in **Blast radius** or a numbered **Account matrix** cell to inspect its affected locations. Use **Filters** to combine clouds, accounts, regions, coverage, priority, verification, minimum group size, owner, status and deadlines. One location must satisfy all location criteria. The dashboard counts and displays matching locations only. Priority, classification and minimum group sizes come from the original group. A single visible location can therefore still belong to a cross-account P1 group. Scanned counts cover the included vaults. Filters are unsuitable for restricting access to inventory.
 
 - Environment is a hint from secret name tokens such as `prod`, `staging` and `dev`. Ambiguous names remain Unknown. Age measures days since the last recorded change at scan completion, falling back to today for undated scans. It cannot establish credential rotation.
 - **Saved views** keeps named filters in memory until reload. Download a view and reopen it to reuse filters. View files can contain sensitive searches and identifiers.
@@ -386,7 +386,9 @@ Select an account in **Blast radius** or a numbered **Account matrix** cell to i
 
 ### Import and export reports
 
-In the GUI, choose **Export report** or **Save report**. With filters active, choose the current view or the entire loaded report. Subsets carry a filtered marker and incomplete coverage on re-import. Clear filters before saving a full backup. Choose **Import report** to preview
+Choose **Save filtered report** for the matching rows on the current screen. Review the row count and selection before saving CSV, Excel, JSON or printable HTML. **Save shown rows** beside Affected secrets is limited to that table. On the network you can also save a focused account or selected pair. Coverage saves vault rows, Reports saves a group summary or operational detail, and Compare scans includes new, recurring and absent patterns. Row files can contain a single location and cannot be imported as scans. Review notes and comments before sharing.
+
+Choose **Export report** for a re-importable backup. With filters active, choose matching groups **including their other locations** or the entire loaded report. Subsets carry a filtered marker and incomplete coverage on re-import. Clear filters before saving a full backup. Choose **Import report** to preview
 counts and coverage before replacing the current report. Use full Secret Compare
 reports without `--only`. Generic spreadsheets and legacy `.xls` files are unsupported.
 
