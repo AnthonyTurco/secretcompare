@@ -128,6 +128,7 @@ function renderFilters() {
     "<p>Match one location, then show its entire reuse group. Use Ctrl or ⌘ to select several accounts or regions. Environment is inferred from names. Age uses the last change at scan time, or today if scan time is unavailable.</p>";
 }
 function refreshView(next = tab) {
+  resetNetwork();
   scoped = Reporting.select(reportWithEdits(), filters);
   groups = scoped.findings;
   page = 0;

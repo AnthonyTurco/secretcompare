@@ -23,7 +23,7 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 // Meta is the run summary.
 type Meta struct {

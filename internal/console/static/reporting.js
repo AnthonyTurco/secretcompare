@@ -237,7 +237,59 @@ const Reporting = (() => {
       ),
     };
   }
+  // For large estates only materialize pairs incident to the selected account.
+  function network(findings, focus) {
+    const nodes = new Map(),
+      memberships = new Map();
+    for (const f of findings) {
+      const ids = new Map(f.members.map((m) => [m.account_id, cloud(m)]));
+      memberships.set(f, [...ids.keys()]);
+      for (const [id, provider] of ids) {
+        if (!nodes.has(id))
+          nodes.set(id, { id, provider, groups: [], shared: 0 });
+        const n = nodes.get(id);
+        n.groups.push(f);
+        if (ids.size > 1) n.shared++;
+      }
+    }
+    const ranked = [...nodes.values()].sort(
+      (a, b) =>
+        b.shared - a.shared ||
+        b.groups.length - a.groups.length ||
+        a.id.localeCompare(b.id),
+    );
+    const center = nodes.get(focus) || (ranked.length > 6 ? ranked[0] : null);
+    const edges = new Map();
+    function add(a, b, f) {
+      const key = JSON.stringify([a, b]);
+      if (!edges.has(key)) edges.set(key, { a, b, groups: [] });
+      edges.get(key).groups.push(f);
+    }
+    for (const f of center ? center.groups : findings) {
+      const ids = memberships.get(f);
+      if (center) {
+        for (const id of ids) if (id !== center.id) add(center.id, id, f);
+      } else
+        for (let i = 0; i < ids.length; i++)
+          for (let j = i + 1; j < ids.length; j++) {
+            const [a, b] = [ids[i], ids[j]].sort();
+            add(a, b, f);
+          }
+    }
+    return {
+      nodes,
+      ranked,
+      center,
+      edges: [...edges.values()].sort(
+        (a, b) =>
+          b.groups.length - a.groups.length ||
+          a.a.localeCompare(b.a) ||
+          a.b.localeCompare(b.b),
+      ),
+    };
+  }
   return {
+    network,
     facets,
     environment,
     coverage,
