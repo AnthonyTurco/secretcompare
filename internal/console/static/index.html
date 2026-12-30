@@ -6,9 +6,12 @@
     <title>Secret Compare · Local console</title>
     <link rel="stylesheet" href="/app.css" />
     <link rel="stylesheet" href="/views.css" />
+    <link rel="stylesheet" href="/advisor.css" />
     <script src="/reporting.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/network.js" defer></script>
+    <script src="/ai-setup.js" defer></script>
+    <script src="/advisor.js" defer></script>
     <script src="/views.js" defer></script>
     <script src="/exchange.js" defer></script>
     <script src="/filtered.js" defer></script>
@@ -46,6 +49,7 @@
         <button data-tab="plan" data-icon="tasks">Remediation</button>
         <button data-tab="reports" data-icon="brief">Reports</button>
         <button data-tab="history" data-icon="trend">Compare scans</button>
+        <button data-tab="advisor" data-icon="ai-generate">AI Advisor</button>
         <span>Scans</span>
         <button id="configure" data-icon="scan">Scan configuration</button>
         <button id="import" data-icon="upload">Import report</button>
@@ -169,6 +173,55 @@
           <div id="planbody"></div>
         </article>
       </section>
+      <section id="advisor" hidden>
+        <div class="advisorHead">
+          <div class="views" aria-label="Advisor views" role="group">
+            <button id="aiRisk" aria-pressed="true">Risk analysis</button>
+            <button id="aiSteps" aria-pressed="false">Remediation plan</button>
+            <button id="aiBrief" aria-pressed="false">Executive brief</button>
+          </div>
+          <button class="link" id="aiControls" data-icon="settings">
+            Configure AI
+          </button>
+        </div>
+        <div class="advisorGrid">
+          <article id="aiPanel">
+            <div id="aiGroupBar">
+              <span id="aiStatus"></span
+              ><select id="aiGroup" aria-label="Review group"></select>
+            </div>
+            <div id="aiContent"></div>
+          </article>
+          <article class="askPanel">
+            <div class="panelhead">
+              <h2>Ask Advisor</h2>
+              <button class="link" id="aiClear">New chat</button>
+            </div>
+            <div id="aiThread" aria-live="polite"></div>
+            <div class="askBody">
+              <div id="aiPrompts"></div>
+              <form id="aiAsk">
+                <input
+                  id="aiQuestion"
+                  aria-label="Question about this scan"
+                  maxlength="600"
+                  autocomplete="off"
+                  placeholder="Ask about this scan…"
+                /><button
+                  class="solid"
+                  id="aiSend"
+                  data-icon="send"
+                  aria-label="Ask Advisor"
+                ></button>
+              </form>
+              <div id="aiMode"></div>
+              <small
+                >Review advice before acting. Never paste credentials.</small
+              >
+            </div>
+          </article>
+        </div>
+      </section>
       <section id="reports" hidden>
         <article>
           <div class="panelhead">
@@ -206,6 +259,13 @@
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
+    <dialog id="aiDialog" aria-labelledby="aiTitle">
+      <div class="wizardHead">
+        <strong id="aiTitle"></strong
+        ><button id="aiClose" aria-label="Close Advisor dialog">✕</button>
+      </div>
+      <div class="formbody" id="aiModal"></div>
+    </dialog>
     <dialog id="filteredDialog" aria-labelledby="filteredTitle">
       <div class="wizardHead">
         <strong id="filteredTitle">Save filtered report</strong
@@ -324,9 +384,9 @@
           <strong>Privacy</strong>
           <p>
             Secret Compare processes scans locally and sends no telemetry.
-            Reports omit secret values but can include sensitive names and
-            account IDs. Keep reports and private console links out of public
-            issues.
+            Optional Advisor requests go to your selected provider. Reports omit
+            secret values but can include sensitive names and account IDs. Keep
+            reports and private console links out of public issues.
           </p>
         </div>
       </div>

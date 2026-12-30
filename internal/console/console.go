@@ -88,6 +88,7 @@ type updates func(counters)
 func handler(host, key string, run func(context.Context, []byte, []string, updates) ([]byte, error)) http.Handler {
 	root, _ := fs.Sub(assets, "static")
 	files := http.FileServer(http.FS(root))
+	advisor := newAdvisor()
 	busy := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -104,12 +105,16 @@ func handler(host, key string, run func(context.Context, []byte, []string, updat
 			http.ServeFileFS(w, r, secretcompare.Licenses, r.URL.Path[1:])
 			return
 		}
-		if r.URL.Path != "/api/about" && r.URL.Path != "/api/report" && r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
+		if r.URL.Path != "/api/advisor" && r.URL.Path != "/api/about" && r.URL.Path != "/api/report" && r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
 			files.ServeHTTP(w, r)
 			return
 		}
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+host || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Session")), []byte(key)) != 1 {
 			http.Error(w, "Open the original console link printed by the CLI.", 403)
+			return
+		}
+		if r.URL.Path == "/api/advisor" {
+			advisor.serve(w, r)
 			return
 		}
 		if r.URL.Path == "/api/about" {
@@ -192,6 +197,11 @@ func execute(ctx context.Context, raw []byte, args []string, notify updates) ([]
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)
+	for _, setting := range os.Environ() {
+		if !strings.HasPrefix(setting, "SECRETCOMPARE_AI_") && !strings.HasPrefix(setting, "SECRETCOMPARE_AZURE_AI_") {
+			cmd.Env = append(cmd.Env, setting)
+		}
+	}
 	cmd.Stdin = bytes.NewReader(raw)
 	var output bytes.Buffer
 	cmd.Stdout = &output

@@ -170,7 +170,7 @@ const { chromium } = require("playwright-core"),
     assert(
       await guide.evaluate(
         () =>
-          document.images.length === 11 &&
+          document.images.length === 13 &&
           [...document.images].every((i) => i.naturalWidth > 0),
       ),
     );
@@ -201,6 +201,203 @@ const { chromium } = require("playwright-core"),
     await click("save");
     const sample = JSON.parse(await download("json", tmp + "/example.json"));
 
+    const advisorCalls = [];
+    await p.route("**/api/advisor", async (route) => {
+      const data = route.request().postDataJSON();
+      advisorCalls.push(data);
+      await route.fulfill({
+        json: data.question
+          ? {
+              guidance: "Review <script>example</script>",
+              filters: { risk: "P1", provider: "Azure" },
+            }
+          : data.operation === "info"
+            ? { host: "ai.example.test", model: "corp" }
+            : ["test", "check"].includes(data.operation)
+              ? {}
+              : data.provider === "azure"
+                ? ["audit-chat"]
+                : ["fixture:local"],
+      });
+    });
+    await p.click('[data-tab="advisor"]');
+    assert.match(
+      await p.innerText("#aiContent"),
+      /production and non-production/,
+    );
+    await p.locator("#aiPrompts button").first().click();
+    assert.match(await p.innerText("#aiThread"), /Reuse alone/);
+    assert.equal(advisorCalls.length, 0);
+    if (
+      process.env.UPDATE_SCREENSHOTS === "1" ||
+      process.env.UPDATE_AI_SCREENSHOTS
+    ) {
+      await p.mouse.move(0, 0);
+      await p.screenshot({
+        path: "docs/images/ai-advisor.png",
+        clip: { x: 0, y: 0, width: 1380, height: 1250 },
+      });
+    }
+    await click("aiEvidence");
+    assert.equal(await p.locator("#aiModal tbody tr").count(), 7);
+    await click("aiClose");
+    await click("aiReview");
+    await p.locator(".aiTask input").first().uncheck();
+    await click("aiDraft");
+    const ticket = await download("aiTicket", tmp + "/ticket.txt");
+    assert.equal(ticket.split("☐").length, 4);
+    assert(!ticket.includes("prod/payments/db"));
+    await click("aiClose");
+    await click("aiBrief");
+    const brief = await download("aiDownload", tmp + "/brief.txt");
+    assert.match(brief, /23 distinct matching locations/);
+    await click("aiRisk");
+    await click("aiControls");
+    const nextAI = () => click("aiEnable");
+    await p.selectOption("#aiProvider", "ollama");
+    await nextAI();
+    await nextAI();
+    await click("aiDiscover");
+    await p.selectOption("#aiModel", "fixture:local");
+    await nextAI();
+    await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
+    await p.fill("#aiQuestion", "Show P1 in Azure");
+    await click("aiSend");
+    await p.waitForSelector("#aiThread button");
+    assert(!JSON.stringify(advisorCalls).includes("prod/payments/db"));
+    assert(!JSON.stringify(advisorCalls).includes("184205731609"));
+    assert.equal(advisorCalls.find((c) => c.question).facts.groups, 7);
+    assert.equal(await p.locator("#aiThread script").count(), 0);
+    assert.match(
+      await p.innerText("#aiThread"),
+      /2 groups · 5 affected secrets/,
+    );
+    assert.equal(await p.locator("#stats .number").nth(2).innerText(), "23");
+    await p.click("#aiThread button");
+    assert.equal(await p.locator("#stats .number").nth(2).innerText(), "5");
+    await p.click('[data-tab="advisor"]');
+    await click("aiEvidence");
+    assert.equal(await p.locator("#aiModal tbody tr").count(), 3);
+    await click("aiClose");
+    await click("aiControls");
+    await p.selectOption("#aiProvider", "enterprise");
+    await nextAI();
+    await nextAI();
+    await nextAI();
+    assert(await p.isDisabled("#aiEnable"));
+    await p.check("#aiConsent");
+    await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
+    assert.equal(
+      advisorCalls.filter((c) => c.provider === "enterprise").length,
+      0,
+    );
+    await p.fill("#aiQuestion", "Show P1 in Azure");
+    await click("aiSend");
+    await p.waitForSelector("#aiThread button");
+    assert(
+      advisorCalls.some(
+        (c) => c.provider === "enterprise" && c.consent && c.model === "corp",
+      ),
+    );
+    await click("aiControls");
+    await p.waitForFunction(
+      () => document.querySelector("#aiProvider").value === "enterprise",
+    );
+    await p.selectOption("#aiProvider", "azure");
+    await nextAI();
+    await p.selectOption("#cfg-auth", "managed");
+    await p.fill("#cfg-resource", "finance-advisor");
+    await p.fill("#cfg-subscription", "00000000-0000-0000-0000-000000000001");
+    await p.fill("#cfg-resourceGroup", "security-platform");
+    if (process.env.UPDATE_AI_SCREENSHOTS) {
+      await p.mouse.move(0, 0);
+      await p.locator("#aiDialog").screenshot({
+        path: "internal/console/static/guide/ai-configuration.png",
+      });
+    }
+    await nextAI();
+    await click("aiDiscover");
+    await p.selectOption("#aiChoices", "audit-chat");
+    await click("aiTest");
+    await p.waitForFunction(() =>
+      document.querySelector("#aiStatus").innerText.includes("successful"),
+    );
+    const probe = advisorCalls.find((c) => c.operation === "test");
+    assert(
+      !probe.question && !probe.facts && probe.connection.auth === "managed",
+    );
+    await nextAI();
+    assert(await p.isDisabled("#aiEnable"));
+    const profile = JSON.parse(
+      await download("aiSave", tmp + "/ai-profile.json"),
+    );
+    assert(!("consent" in profile));
+    await click("aiClose");
+    await click("aiControls");
+    const beforeImport = advisorCalls.length;
+    const loadProfile = (obj) =>
+      p.setInputFiles("#aiLoad", {
+        name: "test.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(obj)),
+      });
+    await loadProfile({
+      ...profile,
+      connection: { ...profile.connection, key: "forbidden" },
+    });
+    await p.waitForFunction(() =>
+      document.querySelector("#aiStatus").innerText.includes("Invalid"),
+    );
+    await loadProfile(profile);
+    await p.waitForFunction(
+      () => document.querySelector("#aiProvider").value === "azure",
+    );
+    assert.equal(advisorCalls.length, beforeImport);
+    await nextAI();
+    assert.equal(await p.inputValue("#cfg-resource"), "finance-advisor");
+    await nextAI();
+    await nextAI();
+    assert(await p.isDisabled("#aiEnable"));
+    await click("aiClose");
+    await click("aiControls");
+    await p.selectOption("#aiProvider", "bedrock");
+    await nextAI();
+    await p.setViewportSize({ width: 375, height: 740 });
+    assert(
+      await p
+        .locator("#aiModal")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await p.setViewportSize({ width: 1380, height: 1290 });
+    await p.fill("#cfg-region", "us-east-1");
+    await p.fill("#cfg-profile", "audit");
+    await p.fill("#cfg-role", "arn:aws:iam::123456789012:role/Advisor");
+    await nextAI();
+    await p.fill("#aiModel", "us.example-v1:0");
+    await nextAI();
+    await p.check("#aiConsent");
+    await nextAI();
+    await p.fill("#aiQuestion", "Show P1");
+    await click("aiSend");
+    await p.waitForSelector("#aiThread button");
+    assert(
+      advisorCalls.some(
+        (c) =>
+          c.provider === "bedrock" &&
+          c.consent &&
+          c.connection.profile === "audit",
+      ),
+    );
+    await click("aiControls");
+    await p.selectOption("#aiProvider", "builtin");
+    await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
+    await p.fill("#query", "no-match-987");
+    assert.match(await p.innerText("#aiContent"), /No matching/);
+    await click("clearAll");
+    await p.click('[data-tab="overview"]');
     const extractRows = async (trigger = "saveFiltered") => {
       await click(trigger);
       const result = JSON.parse(

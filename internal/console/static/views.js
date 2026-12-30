@@ -32,6 +32,7 @@ function isFiltered() {
   return Object.keys(filters).length > 0;
 }
 function resetReporting() {
+  Advisor.newReport();
   filters = {};
   baseline = null;
   viewName = "";
@@ -128,6 +129,7 @@ function renderFilters() {
     "<p>Only matching locations are shown. Priority, scope and minimum sizes use the original group. Use Ctrl or ⌘ to select several accounts or regions. Environment is inferred from names. Age uses the last change at scan time, or today if scan time is unavailable.</p>";
 }
 function refreshView(next = tab) {
+  Advisor.reset();
   resetNetwork();
   detailFocus = null;
   scoped = Reporting.project(reportWithEdits(), filters);
