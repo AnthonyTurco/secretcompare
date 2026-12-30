@@ -230,11 +230,7 @@ func answer(ctx context.Context, provider inferenceProvider, model, question str
 }
 
 func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Model, Question, Provider, Operation string
-		Consent                              bool
-		Facts                                advisorFacts
-	}
+	var input advisorRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF || len(input.Question) > 2400 {
@@ -242,20 +238,34 @@ func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Operation == "info" {
-		out := map[string]string{}
-		if a.enterprise != nil {
-			out["host"] = a.enterprise.host
-			out["model"] = a.enterprise.model
-		}
+		out := a.info()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 		return
 	}
 	check := input.Operation == "check"
-	if (input.Operation != "" && !check) || (check && (input.Model == "" || input.Question != "")) || (!check && ((input.Model == "") != (strings.TrimSpace(input.Question) == ""))) {
+	test := input.Operation == "test"
+	local := input.Provider == "" || input.Provider == "ollama"
+	discover := input.Operation == "discover" || (local && input.Operation == "" && input.Model == "" && input.Question == "")
+	valid := false
+	switch {
+	case discover:
+		valid = input.Model == "" && input.Question == ""
+	case test, check && local:
+		valid = modelName.MatchString(input.Model) && input.Question == ""
+	case input.Operation == "":
+		valid = modelName.MatchString(input.Model) && strings.TrimSpace(input.Question) != ""
+	}
+	if !valid {
 		http.Error(w, "Invalid advisor operation.", 400)
 		return
 	}
+	if !local && !discover && !input.Consent {
+		http.Error(w, "External inference requires explicit consent.", 403)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
 	select {
 	case a.busy <- struct{}{}:
 		defer func() { <-a.busy }()
@@ -263,26 +273,58 @@ func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Advisor is busy.", 409)
 		return
 	}
+	if discover {
+		names, err := a.discover(ctx, input)
+		if err != nil {
+			http.Error(w, "Discovery failed. Check the connection and list permissions.", 503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(append([]string{}, names...))
+		return
+	}
 	var provider inferenceProvider
 	switch input.Provider {
-	case "enterprise":
-		if a.enterprise == nil || !input.Consent || input.Model != a.enterprise.model || check {
-			http.Error(w, "Enterprise inference requires a configured deployment and explicit consent.", 403)
+	case "bedrock":
+		if !bedrockID.MatchString(input.Model) {
+			http.Error(w, "Invalid model or inference profile ID.", 400)
 			return
 		}
-		provider = a.enterprise
-	case "", "ollama":
-		names, err := a.localModels(r.Context())
+		b, err := bedrockConnection(ctx, a.client, input.Connection)
 		if err != nil {
-			http.Error(w, "Cannot reach local Ollama. Check Data controls or use built-in guidance.", 503)
+			http.Error(w, "Check AWS region, profile and role.", 400)
 			return
 		}
-		if input.Model == "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(names)
+		provider = b
+	case "azure":
+		p, err := azureProvider(ctx, a.client, input.Connection, input.Model)
+		if err != nil {
+			http.Error(w, "Check Azure resource, deployment and identity.", 400)
 			return
 		}
-		if !slices.Contains(names, input.Model) || a.checkLocal(r.Context(), input.Model) != nil {
+		provider = p
+	case "enterprise":
+		if a.enterprise == nil {
+			http.Error(w, "Gateway is not configured.", 403)
+			return
+		}
+		p := *a.enterprise
+		if input.Model != p.model {
+			names, err := p.models(ctx)
+			if err != nil || !slices.Contains(names, input.Model) {
+				http.Error(w, "Unknown gateway deployment.", 403)
+				return
+			}
+			p.model = input.Model
+		}
+		provider = &p
+	case "", "ollama":
+		names, err := a.localModels(ctx)
+		if err != nil {
+			http.Error(w, "Cannot reach local Ollama. Open Configure AI or use built-in guidance.", 503)
+			return
+		}
+		if !slices.Contains(names, input.Model) || a.checkLocal(ctx, input.Model) != nil {
 			http.Error(w, "Choose an installed local chat model. Embedding-only, remote and unverifiable models cannot be used.", 400)
 			return
 		}
@@ -296,7 +338,16 @@ func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unknown provider.", 400)
 		return
 	}
-	result, err := answer(r.Context(), provider, input.Model, input.Question, input.Facts)
+	if test {
+		if testInference(ctx, provider, input.Model) != nil {
+			http.Error(w, "Connection test failed. Check access and JSON schema support.", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+		return
+	}
+	result, err := answer(ctx, provider, input.Model, input.Question, input.Facts)
 	if err != nil {
 		http.Error(w, "No valid answer. Check the model, credentials and structured output support.", 502)
 		return

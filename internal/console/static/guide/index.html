@@ -141,7 +141,8 @@
       ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
       ><a href="#execution">Progress</a><a href="#results">Results</a
       ><a href="#network">Network</a><a href="#analysis">Analysis</a
-      ><a href="#reports">Exchange</a><a href="#advisor">AI Advisor</a>
+      ><a href="#reports">Exchange</a><a href="#advisor">AI Advisor</a
+      ><a href="#ai-setup">Configure AI</a>
     </nav>
     <main>
       <section id="providers">
@@ -528,17 +529,54 @@
           to a ticket system.
         </p>
         <p>
-          <strong>Optional local model.</strong> Open Data controls, find local
+          <strong>Optional local model.</strong> Open Configure AI, find local
           models and select a trusted Ollama chat model. Ask “Show P1 groups in
           Azure”. Review the proposed filters and calculated counts before
           applying them.
         </p>
         <aside>
-          Enterprise use requires a configured endpoint. Check the host and
-          model before approving it in Data controls. The selected service
-          receives questions as typed. Advice can include summary counts and
-          flags. Never enter credentials, console links or inventory details.
-          Model suggestions may be wrong. Check the evidence before acting.
+          Check the destination and model before approving external access. The
+          selected service receives questions as typed. Advice can include
+          summary counts and flags. Never enter credentials, console links or
+          inventory details. Model suggestions may be wrong. Check the evidence
+          before acting.
+        </aside>
+      </section>
+      <section id="ai-setup">
+        <header>
+          Secret Compare <span>REFERENCE &nbsp; CONFIGURE AI</span>
+        </header>
+        <h1>Connect an AI provider</h1>
+        <p>
+          Open <strong>AI Advisor → Configure AI</strong>. Choose a provider or
+          load a trusted AI profile. The console host supplies credentials.
+        </p>
+        <img
+          src="ai-configuration.png"
+          alt="Azure OpenAI connection with a managed identity and optional deployment discovery settings"
+        />
+        <p>
+          <strong>Azure OpenAI.</strong> Enter the resource name and choose
+          Entra, managed identity or a server key. To find deployments, add the
+          subscription ID and resource group. Discovery uses Entra even with a
+          server key.
+        </p>
+        <p>
+          <strong>Bedrock.</strong> Enter a region and optionally an AWS profile
+          and role. Check cross-region routing. For an enterprise gateway,
+          verify the host and authentication set by the administrator.
+        </p>
+        <p>
+          <strong>Model.</strong> Find installed Ollama models or discover cloud
+          models. You can enter a deployment or Bedrock ID manually. Use a chat
+          model supporting structured output. Test connection sends a fixed
+          prompt without report data and may incur charges.
+        </p>
+        <aside>
+          Check the destination before applying settings. Save profile stores
+          connection details without credentials or consent. Keep the file
+          private. Each new report requires fresh external approval. Select
+          Built-in guidance to turn off model calls.
         </aside>
       </section>
     </main>

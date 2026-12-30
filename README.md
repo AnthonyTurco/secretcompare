@@ -373,17 +373,27 @@ Open **AI Advisor** after a scan or import. The example dashboard works too. The
 
 ![AI Advisor with built-in guidance](docs/images/ai-advisor.png)
 
-**Ask Advisor** starts with local keyword matching. For natural-language questions, start a trusted local Ollama server with a chat model that supports structured output. Open **Data controls → Find local models**, choose the model and select **Apply settings**. Choose **Built-in only** to disable it. The app never downloads models. Tested with `qwen2.5:14b` on synthetic data.
+**Ask Advisor** starts with local keyword matching. For natural-language questions, start a trusted local Ollama server with a chat model that supports structured output. Open **Configure AI → Local Ollama**, continue to **Model**, select **Find local models**, choose the model and select **Apply settings**. Choose **Built-in guidance** to disable it. The app never downloads models. Tested with `qwen2.5:14b` on synthetic data.
 
 - Ask “Show P1 groups with Azure locations”, “Find groups shared across at least 3 accounts” or “Which teams should investigate?”.
 - Check proposed conditions before applying. The model may misinterpret or omit a condition. The reporting engine calculates counts and only applies filters on request. For exact identifiers use the dashboard filters. Questions are independent. New chat clears the visible exchange.
 - The native console contacts `127.0.0.1:11434`. In a container, loopback refers to the container network namespace. For a trusted Docker Desktop host, add `-e SECRETCOMPARE_OLLAMA_HOST=host.docker.internal` before the image name if the host service is reachable. Avoid exposing Ollama to the public network.
-- The console sends the typed question verbatim to the selected service. Advice requests also include counts, priority and flags for verification, assignment, scope and inferred environment boundaries. The app does not append account IDs, secret names, digests, notes or prior chat. Never type sensitive data. Review the server's logging and network settings. Ollama entries advertised as remote or tagged with a cloud suffix are excluded. The console checks chat capability on selection and before each question. Select **Refresh installed models** after installing a model. The application cannot verify the behaviour of a third-party server.
+- The console sends the typed question verbatim to the selected service. Advice requests also include counts, priority and flags for verification, assignment, scope and inferred environment boundaries. The app does not append account IDs, secret names, digests, notes or prior chat. Never type sensitive data. Review the server's logging and network settings. Ollama entries advertised as remote or tagged with a cloud suffix are excluded. The console checks chat capability on selection and before each question. Select **Find local models** after installing a model. The application cannot verify the behaviour of a third-party server.
 - Review advice against scan evidence and coverage. Advisor cannot establish compromise, change vaults or perform rotations.
 
 #### Optional enterprise AI
 
-An administrator can configure one approved HTTPS [Chat Completions endpoint](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/latest) with strict JSON Schema support. The console sends requests directly to the configured host. It does not use redirects, environment HTTP proxies or a fallback provider. Native Bedrock Converse is outside this adapter.
+Open **AI Advisor → Configure AI**. Pick a provider and check the connection details. Discovery contacts the provider's catalogue without asking a model a question. For cloud deployments you can enter a name or ID manually. **Test connection** sends a fixed synthetic prompt with no report data and may incur charges. A successful test confirms a simple structured reply. Review your destination before enabling questions.
+
+![Azure OpenAI connection in the AI wizard](internal/console/static/guide/ai-configuration.png)
+
+| Provider | Connection | Discovery and inference |
+|---|---|---|
+| Azure OpenAI | Enter the public Azure resource name, e.g. `finance-advisor`. Select Microsoft Entra (DefaultAzureCredential), managed identity with optional client ID, or a server API key. | For [deployment discovery](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/list?view=rest-microsoftfoundry-accountmanagement-2025-06-01), enter the subscription ID and resource group. The identity needs `Microsoft.CognitiveServices/accounts/deployments/read`. API key mode uses separate default Entra credentials for discovery. Use a deployment supporting structured output and grant inference access, e.g. Cognitive Services OpenAI User for Entra. |
+| Amazon Bedrock | Enter a commercial AWS region. Use the console host's default credentials, including workload identity, or enter a shared profile. An optional role requires `sts:AssumeRole` and a trusting target role. | Grant `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles` for both lists. Choose a model or active inference profile ID supporting [structured output](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html) via Converse. Grant `bedrock:InvokeModel` for the selected resources. Check cross-region routing before use. |
+| Enterprise gateway | The console administrator pins the HTTPS Chat Completions endpoint and auth method at startup. | Use the approved model or enable catalogue access below. Strict JSON Schema support is required. |
+
+AI uses identities available to the console process independently of the scan wizard. In Docker, make the required identities available inside the container. Inject server credentials at launch through your secret management system. Restart the console to change these settings.
 
 | Server environment variable | Value |
 |---|---|
@@ -391,8 +401,10 @@ An administrator can configure one approved HTTPS [Chat Completions endpoint](ht
 | `SECRETCOMPARE_AI_MODEL` | Approved model or Azure deployment name. |
 | `SECRETCOMPARE_AI_KEY` | API credential injected through the server environment. Keep it out of the browser, wiki and scan profiles. |
 | `SECRETCOMPARE_AI_AUTH` | `bearer` (default) or `api-key` for a deployment using that header. Token renewal is external. |
+| `SECRETCOMPARE_AI_DISCOVERY` | Optional. Set to `1` to allow other models listed by the gateway's sibling `/models` endpoint. The server rechecks this list before using an alternative model. |
+| `SECRETCOMPARE_AZURE_AI_RESOURCE` and `SECRETCOMPARE_AZURE_AI_KEY` | Native Azure API key mode only. The key is bound to the named resource. |
 
-Start the console with these variables set. Under **Data controls → Provider**, select Enterprise, verify the host and model, approve the disclosure and apply settings. Questions and summary facts may leave the machine and be retained by the provider. Loading another report resets enterprise selection. Use **Built-in or local Ollama → Built-in only** to disable the model. Enterprise access is disabled when configuration is incomplete.
+**Save profile** on Review downloads a JSON file with the provider, model and connection metadata. Keep it private. **Load AI profile** restores settings for review against the current console host. It excludes credentials and approval. Questions and summary facts may leave the machine and be retained by the provider. Loading another report resets external access. To switch off model calls, select **Built-in guidance → Apply settings**.
 
 ### Reuse network
 

@@ -16,6 +16,7 @@ type inferenceProvider interface {
 }
 
 type enterpriseProvider struct {
+	discovery                                 bool
 	client                                    *http.Client
 	endpoint, host, model, header, credential string
 }
@@ -28,7 +29,7 @@ func configuredEnterprise(client *http.Client) *enterpriseProvider {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, "/chat/completions") || !modelName.MatchString(model) || token == "" {
 		return nil
 	}
-	p := &enterpriseProvider{client: client, endpoint: endpoint, host: u.Host, model: model}
+	p := &enterpriseProvider{discovery: os.Getenv("SECRETCOMPARE_AI_DISCOVERY") == "1", client: client, endpoint: endpoint, host: u.Host, model: model}
 	switch os.Getenv("SECRETCOMPARE_AI_AUTH") {
 	case "", "bearer":
 		p.header = "Authorization"

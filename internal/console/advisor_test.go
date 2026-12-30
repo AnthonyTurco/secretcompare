@@ -123,6 +123,7 @@ func TestEnterpriseOptIn(t *testing.T) {
 		io.WriteString(w, `{"choices":[{"message":{"content":"{\"guidance\":\"Check coverage.\",\"conditions\":[\"risk=P1\"]}"}}]}`)
 	}))
 	defer server.Close()
+	t.Setenv("SECRETCOMPARE_AI_DISCOVERY", "")
 	t.Setenv("SECRETCOMPARE_AI_MODEL", "deployment")
 	t.Setenv("SECRETCOMPARE_AI_KEY", "fixture-key")
 	t.Setenv("SECRETCOMPARE_AI_ENDPOINT", server.URL+"/openai/v1/chat/completions")

@@ -227,3 +227,91 @@
 #aiMode {
   overflow-wrap: anywhere;
 }
+
+#aiDialog:has(#aiPane) {
+  width: min(750px, 94vw);
+}
+#aiPane {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+#aiPane h2 {
+  font-size: 22px;
+  font-weight: 400;
+  outline: none;
+  margin: 24px 0 12px;
+}
+#aiPane p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+#aiPane select,
+#aiPane input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-width: 0;
+}
+#aiPane label {
+  min-width: 0;
+  font-size: 14px;
+}
+.aiStages,
+.aiPair {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.aiStages span {
+  padding: 9px 0;
+  border-top: 3px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.aiStages [aria-current] {
+  border-color: #0f62fe;
+  color: #0043ce;
+  font-weight: 600;
+}
+.aiPair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.aiActions,
+.aiTest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.aiTest span {
+  flex: 1;
+  min-width: 150px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.aiActions button:first-child {
+  margin-right: auto;
+}
+#aiStatus {
+  color: #0043ce;
+  min-height: 20px;
+}
+@media (max-width: 560px) {
+  .aiPair {
+    display: block;
+  }
+  .aiStages span {
+    font-size: 11px;
+  }
+  .aiActions {
+    gap: 4px;
+  }
+  .aiActions button {
+    padding: 8px;
+  }
+}

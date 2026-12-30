@@ -4,6 +4,8 @@ const Advisor = (() => {
     mode = "aiRisk",
     pending,
     enterpriseHost = "",
+    aiProvider = "builtin",
+    aiConfig = {},
     model = "";
   const modal = $("aiDialog"),
     panel = $("aiContent"),
@@ -414,7 +416,7 @@ const Advisor = (() => {
         "Built-in keyword match. Review the filters below. Other terms may be ignored.",
       );
     say(
-      "Try “Show overdue P1 groups” or choose a local model under Data controls for free-form questions.",
+      "Try “Show overdue P1 groups” or choose a local model under Configure AI for free-form questions.",
     );
   }
   async function request(data, signal) {
@@ -466,7 +468,8 @@ const Advisor = (() => {
           model,
           question,
           facts,
-          provider: enterpriseHost ? "enterprise" : "ollama",
+          provider: aiProvider,
+          connection: aiConfig,
           consent: !!enterpriseHost,
         },
         run.signal,
@@ -510,9 +513,7 @@ const Advisor = (() => {
       $("aiPrompts").append(b);
     }
     $("aiMode").textContent = model
-      ? (enterpriseHost
-          ? "Enterprise · " + enterpriseHost + " · "
-          : "Ollama · ") + model
+      ? (enterpriseHost ? enterpriseHost + " · " : "Ollama · ") + model
       : "Built-in guidance · Model off";
   }
   $("aiAsk").onsubmit = (e) => {
@@ -521,107 +522,26 @@ const Advisor = (() => {
     ask(input.value);
     input.value = "";
   };
-  $("aiControls").onclick = () => {
-    show(
-      "Advisor data controls",
-      `
- <p>Built-in guidance runs in the browser. Optional models receive your question verbatim. Advice can include counts, priority and verification, assignment and environment flags. Never enter secrets or identifiers.</p>
- <label>Provider<select id="aiProvider"><option value="local">Built-in or local Ollama</option><option value="enterprise" disabled>Enterprise · Not configured</option></select></label>
- <div id="aiLocal"><p>Use a trusted Ollama server. Remote entries are excluded. Chat capability is checked before enabling a model.</p>
- <button class="outline" id="aiDiscover">Find local models</button>
- <label>Installed model<select id="aiModel"><option value="">Built-in only</option></select></label></div>
- <div id="aiRemote" hidden><p id="aiDestination"></p>
- <label><input id="aiConsent" type="checkbox"> I approve sending questions and summary data to this enterprise service for this report. My organisation’s logging and retention rules apply.</label></div>
- <p id="aiFeedback" role="status"></p>
- <div class="aiActions"><button class="solid" id="aiEnable">Apply settings</button></div>`,
-    );
-    const select = $("aiModel"),
-      feedback = $("aiFeedback"),
-      provider = $("aiProvider"),
-      enable = $("aiEnable"),
-      consent = $("aiConsent"),
-      discover = $("aiDiscover");
-    let deployment;
-    if (model && !enterpriseHost)
-      select.add(new Option(model, model, true, true));
-    function update() {
-      const remote = provider.value === "enterprise";
-      $("aiLocal").hidden = remote;
-      $("aiRemote").hidden = !remote;
-      enable.disabled = remote && (!consent.checked || !deployment);
-      feedback.textContent = "";
-    }
-    provider.onchange = update;
-    consent.onchange = update;
-    request({ operation: "info" })
-      .then((info) => {
-        if (!info.host || !provider.isConnected) return;
-        deployment = info;
-        provider.options[1].disabled = false;
-        provider.options[1].textContent = "Enterprise · " + info.host;
-        $("aiDestination").textContent = info.host + " · " + info.model;
-        if (enterpriseHost) {
-          provider.value = "enterprise";
-          update();
-        }
-      })
-      .catch(() => {
-        if (provider.isConnected)
-          feedback.textContent = "Enterprise configuration unavailable.";
-      });
-    discover.onclick = async () => {
-      discover.disabled = true;
-      feedback.textContent = "Checking Ollama…";
-      try {
-        const names = await request({});
-        const previous = select.value;
-        select.replaceChildren(new Option("Built-in only", ""));
-        for (const name of names)
-          select.add(new Option(name, name, false, name === previous));
-        feedback.textContent = names.length
-          ? "Select an installed chat model with structured output."
-          : "No local models found.";
-        discover.textContent = "Refresh installed models";
-      } catch (e) {
-        feedback.textContent = e.message;
-      } finally {
-        discover.disabled = false;
-      }
-    };
-    enable.onclick = async () => {
-      const remote = provider.value === "enterprise";
-      if (remote && (!deployment || !consent.checked)) return;
-      if (!remote && select.value) {
-        enable.disabled =
-          select.disabled =
-          provider.disabled =
-          discover.disabled =
-            true;
-        feedback.textContent = "Checking chat capability…";
-        try {
-          await request({ operation: "check", model: select.value });
-        } catch (e) {
-          feedback.textContent = e.message;
-          return;
-        } finally {
-          enable.disabled =
-            select.disabled =
-            provider.disabled =
-            discover.disabled =
-              false;
-        }
-        if (!modal.open || !select.isConnected) return;
-      }
-      enterpriseHost = remote ? deployment.host : "";
-      model = remote ? deployment.model : select.value;
-      clear();
-      prompts();
-      modal.close();
-    };
-  };
+  $("aiControls").onclick = () =>
+    setupAI({
+      request,
+      show,
+      initial: { provider: aiProvider, connection: aiConfig, model },
+      apply(provider, name, settings, host) {
+        aiProvider = provider;
+        model = name;
+        aiConfig = settings;
+        enterpriseHost = host;
+        clear();
+        prompts();
+        modal.close();
+      },
+    });
   function newReport() {
     if (enterpriseHost) {
       enterpriseHost = "";
+      aiProvider = "builtin";
+      aiConfig = {};
       model = "";
     }
   }

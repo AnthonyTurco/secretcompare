@@ -198,7 +198,7 @@ func execute(ctx context.Context, raw []byte, args []string, notify updates) ([]
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)
 	for _, setting := range os.Environ() {
-		if !strings.HasPrefix(setting, "SECRETCOMPARE_AI_") {
+		if !strings.HasPrefix(setting, "SECRETCOMPARE_AI_") && !strings.HasPrefix(setting, "SECRETCOMPARE_AZURE_AI_") {
 			cmd.Env = append(cmd.Env, setting)
 		}
 	}
