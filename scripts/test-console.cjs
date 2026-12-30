@@ -88,12 +88,10 @@ const { chromium } = require("playwright-core"),
     if (process.env.UPDATE_SCREENSHOTS === "1") {
       await p.click("#formats");
       await p.mouse.move(0, 0);
-      await p
-        .locator("#exchange")
-        .screenshot({
-          path: "internal/console/static/guide/exchange.png",
-          animations: "disabled",
-        });
+      await p.locator("#exchange").screenshot({
+        path: "internal/console/static/guide/exchange.png",
+        animations: "disabled",
+      });
       await p.click("#closeExchange");
     }
     const [guide] = await Promise.all([
@@ -177,6 +175,20 @@ const { chromium } = require("playwright-core"),
         );
     }
     await p.click('[data-tab="overview"]');
+    await p.setInputFiles(
+      "#file",
+      "internal/report/testdata/legacy-fields.csv",
+    );
+    await p.waitForSelector("#confirmReport");
+    const preview = await p.textContent("#reportSummary");
+    assert(
+      preview.includes("Unknown coverage") &&
+        preview.includes("Combined 2 repeated fields") &&
+        preview.includes("Excluded 1 single-secret group"),
+    );
+    await click("confirmReport");
+    assert.equal(await p.locator(".group").count(), 1);
+    assert(await p.isVisible("#incomplete"));
     const importReport = (data) =>
       p.setInputFiles("#file", {
         name: "scan.json",

@@ -1,0 +1,6 @@
+classification,bucket,verified,account_id,vault_id,secret_name,field,version_stage,length_bytes,entropy_bits_per_byte,last_changed,unverified_members
+cross-account,H1,true,111122223333,aws:111122223333:us-east-1,prod/db,password,AWSCURRENT,18,3.12,2026-01-01,0
+cross-account,H1,true,111122223333,aws:111122223333:us-east-1,prod/db,backup.password,AWSCURRENT,18,3.12,2026-01-01,0
+cross-account,H1,true,444455556666,aws:444455556666:us-east-1,stage/db,pwd,AWSCURRENT,18,3.12,2026-01-01,0
+same-vault,H2,true,111122223333,aws:111122223333:us-east-1,prod/api,primary,AWSCURRENT,14,3.00,-,0
+same-vault,H2,true,111122223333,aws:111122223333:us-east-1,prod/api,secondary,AWSCURRENT,14,3.00,-,0

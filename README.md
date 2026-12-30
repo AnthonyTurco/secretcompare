@@ -163,7 +163,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.2.2
+image=ghcr.io/anthonyturco/secretcompare:0.2.3
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
@@ -401,6 +401,12 @@ New companions include a checksum of the exact CSV. Keep the pair unchanged.
 A standalone CSV has unknown coverage and only shows affected vaults. Empty
 CSV reports require the companion. CSV preserves dates to the day and entropy
 to two decimals and omits digests. Use JSON or XLSX for full fidelity.
+
+Older CLI CSVs with a `field` column can contain the same value at several
+paths in one secret. Import keeps the first path per secret in each group
+and excludes groups that only repeat within one secret. The preview reports
+both counts. Use the original unfiltered file to preserve account IDs and dates.
+A CSV alone cannot establish scan coverage, even if no groups remain.
 
 Imports accept up to 32 MiB combined. XLSX requires an output path and supports
 up to 128 MiB expanded on import. Conversion returns 0 on success or 2 on

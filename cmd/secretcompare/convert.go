@@ -40,6 +40,9 @@ func convert(path, format, out string) error {
 	if err != nil {
 		return err
 	}
+	if d.Meta.RepeatedFields > 0 {
+		fmt.Fprintf(os.Stderr, "CSV import: %d repeated fields combined. %d single-secret groups excluded.\n", d.Meta.RepeatedFields, d.Meta.SingleSecretGroups)
+	}
 	if d.Meta.CoverageUnknown {
 		fmt.Fprintln(os.Stderr, "Missing CSV coverage. Scan totals are unknown.")
 	}

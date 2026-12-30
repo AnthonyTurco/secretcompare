@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -147,5 +148,46 @@ func TestMissingReportTotals(t *testing.T) {
 		if _, err := Import("json", data, nil); err == nil {
 			t.Fatal("accepted missing totals")
 		}
+	}
+}
+
+func TestLegacyCSVFields(t *testing.T) {
+	raw, err := os.ReadFile("testdata/legacy-fields.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	for _, input := range []string{string(raw), "\ufeff" + strings.ReplaceAll(string(raw), ",", "\t")} {
+		d, err := Import("csv", []byte(input), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.Meta.Incomplete || !d.Meta.CoverageUnknown || d.Meta.RepeatedFields != 2 || d.Meta.SingleSecretGroups != 1 || d.Meta.Findings != 1 || len(d.Findings) != 1 || len(d.Findings[0].Members) != 2 || d.Findings[0].Members[0].Field != "password" {
+			t.Fatalf("unexpected import: %+v", d)
+		}
+	}
+	solo := strings.Join([]string{lines[0], lines[4], lines[5]}, "\n")
+	d, err := Import("csv", []byte(solo), nil)
+	if err != nil || len(d.Findings) != 0 || !d.Meta.Incomplete || d.Meta.SingleSecretGroups != 1 {
+		t.Fatal(d, err)
+	}
+	for _, bad := range []string{
+		lines[0] + "\n" + lines[1],
+		string(raw) + lines[2] + "\n",
+		strings.Replace(string(raw), "backup.password,AWSCURRENT", "backup.password,AWSPREVIOUS", 1),
+		strings.ReplaceAll(string(raw), "cross-account", "same-vault"),
+		strings.Replace(string(raw), "prod/db", "", 1),
+	} {
+		_, err := Import("csv", []byte(bad), nil)
+		if err == nil || !strings.Contains(err.Error(), "CSV record") || strings.Contains(err.Error(), "prod/db") || strings.Contains(err.Error(), "111122223333") {
+			t.Fatal("expected private record diagnostic", err)
+		}
+	}
+}
+func TestFirstCLIExport(t *testing.T) {
+	raw := []byte("classification,bucket,verified,account_id,vault_id,secret_name,version_stage,length_bytes,entropy_bits_per_byte,last_changed\nsame-vault,H1,false,1,v,a,AWSCURRENT,5,1.0,-\nsame-vault,H1,false,1,v,b,AWSCURRENT,5,1.0,-\n")
+	d, err := Import("csv", raw, nil)
+	if err != nil || !d.Meta.CoverageUnknown || len(d.Findings) != 1 {
+		t.Fatal(d, err)
 	}
 }

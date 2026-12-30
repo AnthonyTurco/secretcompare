@@ -1,5 +1,6 @@
 """Exercise the CLI and session-protected GUI without calling cloud services."""
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -42,6 +43,17 @@ try:
     with urllib.request.urlopen(request, timeout=10) as response:
         if b"all_regions: true" not in response.read():
             raise SystemExit("Configuration export failed")
-    print("CLI, guide, session checks and configuration export passed for", arch)
+    fixture = Path(__file__).resolve().parents[1] / "internal/report/testdata/legacy-fields.csv"
+    request = urllib.request.Request(
+        host + "/api/report?from=csv&to=json", fixture.read_bytes(),
+        {"Origin": host, "Content-Type": "text/csv", "X-Session": token.group(1)},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        result = json.load(response)
+    if (not result["meta"]["coverage_unknown"] or not result["meta"]["incomplete"]
+            or len(result["findings"]) != 1 or len(result["findings"][0]["members"]) != 2
+            or result["meta"]["csv_single_secret_groups"] != 1):
+        raise SystemExit("Legacy CSV import produced incorrect groups or coverage")
+    print("CLI, guide, session, configuration and legacy CSV checks passed for", arch)
 finally:
     subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)

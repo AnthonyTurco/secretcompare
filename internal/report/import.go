@@ -167,19 +167,31 @@ func readCSV(data, companion []byte) (Document, error) {
 	if !utf8.Valid(data) {
 		return d, errors.New("CSV must be UTF-8")
 	}
-	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	r := csv.NewReader(bytes.NewReader(data))
+	// Detect the delimiter from the header only. Fields can contain commas or tabs.
+	headerLine, _, _ := bytes.Cut(bytes.TrimLeft(data, "\r\n"), []byte("\n"))
+	if bytes.ContainsRune(headerLine, '\t') && !bytes.ContainsRune(headerLine, ',') {
+		r.Comma = '\t'
+	}
 	header, err := r.Read()
 	if err != nil {
-		return d, errInvalid
+		return d, errors.New("cannot read CSV header. Choose the original UTF-8 Secret Compare export")
 	}
 	cols := map[string]int{}
 	for i, v := range header {
+		v = strings.TrimSpace(v)
 		if _, ok := cols[v]; ok {
-			return d, errInvalid
+			return d, fmt.Errorf("CSV header column %d repeats a column name", i+1)
 		}
 		cols[v] = i
 	}
-	required := strings.Fields("classification bucket verified account_id vault_id secret_name version_stage length_bytes entropy_bits_per_byte last_changed unverified_members")
+	required := strings.Fields("classification bucket verified account_id vault_id secret_name version_stage length_bytes entropy_bits_per_byte last_changed")
+	// The first CLI export predates the unverified_members column.
+	_, hasUnverified := cols["unverified_members"]
+	if hasUnverified || len(companion) > 0 || len(header) != len(required) {
+		required = append(required, "unverified_members")
+	}
 	_, tracking := cols["owner"]
 	if tracking {
 		required = append(required, "owner", "due", "status", "comments")
@@ -201,15 +213,23 @@ func readCSV(data, companion []byte) (Document, error) {
 		}
 	}
 	index := map[string]int{}
-	locations := map[string]bool{}
+	locations := map[string]string{}
+	for _, c := range d.Coverage {
+		locations[c.VaultID] = c.AccountID
+	}
+	firstRecord := map[string]int{}
+	type memberKey struct{ bucket, vault, name string }
+	members := map[memberKey]int{}
+	extraPaths := map[memberKey]map[string]bool{}
+	repeated := map[string]bool{}
+
 	for line := 2; ; line++ {
 		row, e := r.Read()
 		if e == io.EOF {
 			break
 		}
-		bad := fmt.Errorf("invalid or inconsistent CSV record %d", line)
 		if e != nil {
-			return d, bad
+			return d, fmt.Errorf("CSV record %d: check column count and quoting", line)
 		}
 		get := func(k string) string {
 			i, ok := cols[k]
@@ -225,46 +245,79 @@ func readCSV(data, companion []byte) (Document, error) {
 		if hasRun {
 			id := get("run_id")
 			if id == "" || (d.Meta.RunID != "" && d.Meta.RunID != id) {
-				return d, bad
+				return d, fmt.Errorf("CSV record %d: missing or inconsistent run_id", line)
 			}
 			d.Meta.RunID = id
 		}
 		label := get("bucket")
 		v, e1 := strconv.ParseBool(get("verified"))
-		n, e2 := strconv.Atoi(get("unverified_members"))
+		var n int
+		var e2 error
+		if hasUnverified {
+			n, e2 = strconv.Atoi(get("unverified_members"))
+		}
 		length, e3 := strconv.Atoi(get("length_bytes"))
 		entropy, e4 := strconv.ParseFloat(get("entropy_bits_per_byte"), 64)
-		if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-			return d, bad
+		if e1 != nil || e2 != nil || n < 0 || e3 != nil || length < 0 || e4 != nil || math.IsNaN(entropy) || entropy < 0 || entropy > 8.000001 {
+			return d, fmt.Errorf("CSV record %d: check verified, unverified_members, length_bytes and entropy_bits_per_byte", line)
 		}
 		l := engine.Location{AccountID: get("account_id"), VaultID: get("vault_id"), SecretName: get("secret_name"), Field: get("field"), VersionStage: get("version_stage"), Length: length, Entropy: entropy}
 		if s := get("last_changed"); s != "" && s != "-" {
 			l.LastChanged, e = time.Parse(time.DateOnly, s)
 			if e != nil {
-				return d, bad
+				return d, fmt.Errorf("CSV record %d: last_changed must be YYYY-MM-DD or -", line)
 			}
+		}
+		if label == "" || l.AccountID == "" || l.VaultID == "" || l.SecretName == "" {
+			return d, fmt.Errorf("CSV record %d: missing bucket, account_id, vault_id or secret_name", line)
+		}
+		if account, exists := locations[l.VaultID]; (exists && account != l.AccountID) || (!exists && len(companion) > 0) {
+			return d, fmt.Errorf("CSV record %d: account_id and vault_id disagree with previous records or coverage", line)
 		}
 		class := engine.Classification(get("classification"))
 		i, found := index[label]
 		if !found {
 			i = len(d.Findings)
 			index[label] = i
+			firstRecord[label] = line
 			d.Findings = append(d.Findings, engine.Bucket{Label: label, Classification: class, Verified: v, Unverified: n})
 		}
 		f := &d.Findings[i]
 		if f.Verified != v || f.Unverified != n || f.Classification != class {
-			return d, bad
+			return d, fmt.Errorf("CSV record %d: bucket classification or verification differs from earlier rows", line)
 		}
-		f.Members = append(f.Members, l)
 		if tracking {
 			a := Action{get("owner"), get("due"), get("status"), get("comments")}
 			if found && d.Remediation[label] != a {
-				return d, bad
+				return d, fmt.Errorf("CSV record %d: remediation fields differ within the bucket", line)
 			}
 			d.Remediation[label] = a
 		}
-		if len(companion) == 0 && !locations[l.VaultID] {
-			locations[l.VaultID] = true
+		// The original --json-fields scanner emitted a row for each matching
+		// field. Current scans keep one path per secret and value. Never merge
+		// across buckets or silently discard conflicting location metadata.
+		key := memberKey{label, l.VaultID, l.SecretName}
+		if j, exists := members[key]; exists {
+			prior := f.Members[j]
+			if prior.Field == "" || l.Field == "" || prior.Field == l.Field || extraPaths[key][l.Field] {
+				return d, fmt.Errorf("CSV record %d: duplicate secret in one bucket. Use an unmodified export", line)
+			}
+			prior.Field = l.Field
+			if prior != l {
+				return d, fmt.Errorf("CSV record %d: conflicting metadata for fields in one secret", line)
+			}
+			if extraPaths[key] == nil {
+				extraPaths[key] = map[string]bool{}
+			}
+			extraPaths[key][l.Field] = true
+			repeated[label] = true
+			d.Meta.RepeatedFields++
+			continue
+		}
+		members[key] = len(f.Members)
+		f.Members = append(f.Members, l)
+		if len(companion) == 0 && locations[l.VaultID] == "" {
+			locations[l.VaultID] = l.AccountID
 			parts := strings.Split(l.VaultID, ":")
 			region := ""
 			if len(parts) >= 3 {
@@ -280,7 +333,35 @@ func readCSV(data, companion []byte) (Document, error) {
 		if d.Meta.RunID == "" {
 			d.Meta.RunID = "CSV"
 		}
-		d.Meta = Meta{Tool: "secretcompare", RunID: d.Meta.RunID, Findings: len(d.Findings), CoverageUnknown: true, Incomplete: true}
+		d.Meta.Tool = "secretcompare"
+		d.Meta.Findings = len(d.Findings)
+		d.Meta.CoverageUnknown = true
+		d.Meta.Incomplete = true
+	} else if d.Meta.Findings != len(d.Findings) {
+		return d, errors.New("CSV group count differs from the coverage file. Choose files from the same run")
 	}
+	kept := d.Findings[:0]
+	for _, f := range d.Findings {
+		if len(f.Members) < 2 && !repeated[f.Label] {
+			return d, fmt.Errorf("CSV record %d: bucket has only one member. Import the complete export", firstRecord[f.Label])
+		}
+		if engine.Classify(f.Members) != f.Classification {
+			return d, fmt.Errorf("CSV record %d: classification disagrees with this bucket's accounts or vaults. Check for filtered rows", firstRecord[f.Label])
+		}
+		if len(f.Members) == 1 {
+			d.Meta.SingleSecretGroups++
+			d.Meta.Findings--
+			if d.Meta.ByClassification[string(f.Classification)] > 0 {
+				d.Meta.ByClassification[string(f.Classification)]--
+			}
+			if f.Unverified > 0 {
+				d.Meta.Incomplete = true
+			}
+			delete(d.Remediation, f.Label)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	d.Findings = kept
 	return d, nil
 }
