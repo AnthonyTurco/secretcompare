@@ -211,7 +211,11 @@ const { chromium } = require("playwright-core"),
               guidance: "Review <script>example</script>",
               filters: { risk: "P1", provider: "Azure" },
             }
-          : ["fixture:local"],
+          : data.operation === "info"
+            ? { host: "ai.example.test", model: "corp" }
+            : data.operation === "check"
+              ? {}
+              : ["fixture:local"],
       });
     });
     await p.click('[data-tab="advisor"]');
@@ -247,12 +251,13 @@ const { chromium } = require("playwright-core"),
     await click("aiDiscover");
     await p.selectOption("#aiModel", "fixture:local");
     await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
     await p.fill("#aiQuestion", "Show P1 in Azure");
     await click("aiSend");
     await p.waitForSelector("#aiThread button");
     assert(!JSON.stringify(advisorCalls).includes("prod/payments/db"));
     assert(!JSON.stringify(advisorCalls).includes("184205731609"));
-    assert.equal(advisorCalls[1].facts.groups, 7);
+    assert.equal(advisorCalls.find((c) => c.question).facts.groups, 7);
     assert.equal(await p.locator("#aiThread script").count(), 0);
     assert.match(
       await p.innerText("#aiThread"),
@@ -266,8 +271,31 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator("#aiModal tbody tr").count(), 3);
     await click("aiClose");
     await click("aiControls");
+    await p.selectOption("#aiProvider", "enterprise");
+    assert(await p.isDisabled("#aiEnable"));
+    await p.check("#aiConsent");
+    await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
+    assert.equal(
+      advisorCalls.filter((c) => c.provider === "enterprise").length,
+      0,
+    );
+    await p.fill("#aiQuestion", "Show P1 in Azure");
+    await click("aiSend");
+    await p.waitForSelector("#aiThread button");
+    assert(
+      advisorCalls.some(
+        (c) => c.provider === "enterprise" && c.consent && c.model === "corp",
+      ),
+    );
+    await click("aiControls");
+    await p.waitForFunction(
+      () => document.querySelector("#aiProvider").value === "enterprise",
+    );
+    await p.selectOption("#aiProvider", "local");
     await p.selectOption("#aiModel", "");
     await click("aiEnable");
+    await p.waitForSelector("#aiDialog", { state: "hidden" });
     await p.fill("#query", "no-match-987");
     assert.match(await p.innerText("#aiContent"), /No matching/);
     await click("clearAll");

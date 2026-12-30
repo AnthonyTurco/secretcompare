@@ -32,6 +32,7 @@ function isFiltered() {
   return Object.keys(filters).length > 0;
 }
 function resetReporting() {
+  Advisor.newReport();
   filters = {};
   baseline = null;
   viewName = "";

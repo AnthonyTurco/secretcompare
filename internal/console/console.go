@@ -197,6 +197,11 @@ func execute(ctx context.Context, raw []byte, args []string, notify updates) ([]
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)
+	for _, setting := range os.Environ() {
+		if !strings.HasPrefix(setting, "SECRETCOMPARE_AI_") {
+			cmd.Env = append(cmd.Env, setting)
+		}
+	}
 	cmd.Stdin = bytes.NewReader(raw)
 	var output bytes.Buffer
 	cmd.Stdout = &output

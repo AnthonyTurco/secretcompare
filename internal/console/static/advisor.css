@@ -214,3 +214,16 @@
     max-height: none;
   }
 }
+
+#aiModal label {
+  display: block;
+  margin: 14px 0 6px;
+}
+#aiRemote {
+  background: #fff4df;
+  padding: 14px;
+  margin: 12px 0;
+}
+#aiMode {
+  overflow-wrap: anywhere;
+}

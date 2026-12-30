@@ -373,13 +373,26 @@ Open **AI Advisor** after a scan or import. The example dashboard works too. The
 
 ![AI Advisor with built-in guidance](docs/images/ai-advisor.png)
 
-**Ask Advisor** starts with local keyword matching. For natural-language questions, start a trusted local Ollama server with a chat model that supports structured output. Open **Data controls → Find local models**, choose the model and select **Apply for this session**. Choose **Built-in only** to disable it. The app never downloads models. Tested with `qwen2.5:14b` on synthetic data.
+**Ask Advisor** starts with local keyword matching. For natural-language questions, start a trusted local Ollama server with a chat model that supports structured output. Open **Data controls → Find local models**, choose the model and select **Apply settings**. Choose **Built-in only** to disable it. The app never downloads models. Tested with `qwen2.5:14b` on synthetic data.
 
 - Ask “Show P1 groups with Azure locations”, “Find groups shared across at least 3 accounts” or “Which teams should investigate?”.
 - Check proposed conditions before applying. The model may misinterpret or omit a condition. The reporting engine calculates counts and only applies filters on request. For exact identifiers use the dashboard filters. Questions are independent. New chat clears the visible exchange.
 - The native console contacts `127.0.0.1:11434`. In a container, loopback refers to the container network namespace. For a trusted Docker Desktop host, add `-e SECRETCOMPARE_OLLAMA_HOST=host.docker.internal` before the image name if the host service is reachable. Avoid exposing Ollama to the public network.
-- The console sends the typed question verbatim to Ollama. Advice requests also include counts, priority and flags for verification, assignment, scope and inferred environment boundaries. The app does not append account IDs, secret names, digests, notes or prior chat. Never type sensitive data. Review the server's logging and network settings. Entries advertised as remote or named with “cloud” are excluded. The application cannot verify the behaviour of a third-party server.
+- The console sends the typed question verbatim to the selected service. Advice requests also include counts, priority and flags for verification, assignment, scope and inferred environment boundaries. The app does not append account IDs, secret names, digests, notes or prior chat. Never type sensitive data. Review the server's logging and network settings. Ollama entries advertised as remote or tagged with a cloud suffix are excluded. The console checks chat capability on selection and before each question. Select **Refresh installed models** after installing a model. The application cannot verify the behaviour of a third-party server.
 - Review advice against scan evidence and coverage. Advisor cannot establish compromise, change vaults or perform rotations.
+
+#### Optional enterprise AI
+
+An administrator can configure one approved HTTPS [Chat Completions endpoint](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/latest) with strict JSON Schema support. The console sends requests directly to the configured host. It does not use redirects, environment HTTP proxies or a fallback provider. Native Bedrock Converse is outside this adapter.
+
+| Server environment variable | Value |
+|---|---|
+| `SECRETCOMPARE_AI_ENDPOINT` | Full HTTPS URL ending in `/chat/completions`, for example `https://example.openai.azure.com/openai/v1/chat/completions`. No URL credentials, query or fragment. |
+| `SECRETCOMPARE_AI_MODEL` | Approved model or Azure deployment name. |
+| `SECRETCOMPARE_AI_KEY` | API credential injected through the server environment. Keep it out of the browser, wiki and scan profiles. |
+| `SECRETCOMPARE_AI_AUTH` | `bearer` (default) or `api-key` for a deployment using that header. Token renewal is external. |
+
+Start the console with these variables set. Under **Data controls → Provider**, select Enterprise, verify the host and model, approve the disclosure and apply settings. Questions and summary facts may leave the machine and be retained by the provider. Loading another report resets enterprise selection. Use **Built-in or local Ollama → Built-in only** to disable the model. Enterprise access is disabled when configuration is incomplete.
 
 ### Reuse network
 

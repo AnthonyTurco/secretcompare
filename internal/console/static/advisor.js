@@ -3,6 +3,7 @@ const Advisor = (() => {
   let current,
     mode = "aiRisk",
     pending,
+    enterpriseHost = "",
     model = "";
   const modal = $("aiDialog"),
     panel = $("aiContent"),
@@ -460,7 +461,16 @@ const Advisor = (() => {
           assigned: m.assigned,
         };
       }
-      const data = await request({ model, question, facts }, run.signal);
+      const data = await request(
+        {
+          model,
+          question,
+          facts,
+          provider: enterpriseHost ? "enterprise" : "ollama",
+          consent: !!enterpriseHost,
+        },
+        run.signal,
+      );
       if (pending === run)
         result(
           data.filters,
@@ -500,7 +510,9 @@ const Advisor = (() => {
       $("aiPrompts").append(b);
     }
     $("aiMode").textContent = model
-      ? "Ollama · " + model
+      ? (enterpriseHost
+          ? "Enterprise · " + enterpriseHost + " · "
+          : "Ollama · ") + model
       : "Built-in guidance · Model off";
   }
   $("aiAsk").onsubmit = (e) => {
@@ -512,38 +524,109 @@ const Advisor = (() => {
   $("aiControls").onclick = () => {
     show(
       "Advisor data controls",
-      '<p>Built-in guidance and keyword filters run in this browser. No model is needed for evidence, ticket drafts or briefs.</p><p>With a model enabled, each question goes to Ollama with aggregate counts, priority, verification, assignment and environment flags. No report names, account IDs, digests, notes or chat history are added. Anything you type is sent verbatim. Never enter credentials or sensitive identifiers.</p><p>Use a trusted local Ollama installation. Check its logging settings. Cloud-tagged models are excluded. Docker users can set SECRETCOMPARE_OLLAMA_HOST=host.docker.internal at launch.</p><button class="outline" id="aiDiscover">Find local models</button><p id="aiFeedback" role="status"></p><label>Inference mode<select id="aiModel"><option value="">Built-in only</option></select></label><div class="aiActions"><button class="solid" id="aiEnable">Apply for this session</button></div>',
+      `
+ <p>Built-in guidance runs in the browser. Optional models receive your question verbatim. Advice can include counts, priority and verification, assignment and environment flags. Never enter secrets or identifiers.</p>
+ <label>Provider<select id="aiProvider"><option value="local">Built-in or local Ollama</option><option value="enterprise" disabled>Enterprise · Not configured</option></select></label>
+ <div id="aiLocal"><p>Use a trusted Ollama server. Remote entries are excluded. Chat capability is checked before enabling a model.</p>
+ <button class="outline" id="aiDiscover">Find local models</button>
+ <label>Installed model<select id="aiModel"><option value="">Built-in only</option></select></label></div>
+ <div id="aiRemote" hidden><p id="aiDestination"></p>
+ <label><input id="aiConsent" type="checkbox"> I approve sending questions and summary data to this enterprise service for this report. My organisation’s logging and retention rules apply.</label></div>
+ <p id="aiFeedback" role="status"></p>
+ <div class="aiActions"><button class="solid" id="aiEnable">Apply settings</button></div>`,
     );
     const select = $("aiModel"),
-      feedback = $("aiFeedback");
-    if (model) select.add(new Option(model, model, true, true));
-    $("aiDiscover").onclick = async (e) => {
-      const b = e.currentTarget;
-      b.disabled = true;
+      feedback = $("aiFeedback"),
+      provider = $("aiProvider"),
+      enable = $("aiEnable"),
+      consent = $("aiConsent"),
+      discover = $("aiDiscover");
+    let deployment;
+    if (model && !enterpriseHost)
+      select.add(new Option(model, model, true, true));
+    function update() {
+      const remote = provider.value === "enterprise";
+      $("aiLocal").hidden = remote;
+      $("aiRemote").hidden = !remote;
+      enable.disabled = remote && (!consent.checked || !deployment);
+      feedback.textContent = "";
+    }
+    provider.onchange = update;
+    consent.onchange = update;
+    request({ operation: "info" })
+      .then((info) => {
+        if (!info.host || !provider.isConnected) return;
+        deployment = info;
+        provider.options[1].disabled = false;
+        provider.options[1].textContent = "Enterprise · " + info.host;
+        $("aiDestination").textContent = info.host + " · " + info.model;
+        if (enterpriseHost) {
+          provider.value = "enterprise";
+          update();
+        }
+      })
+      .catch(() => {
+        if (provider.isConnected)
+          feedback.textContent = "Enterprise configuration unavailable.";
+      });
+    discover.onclick = async () => {
+      discover.disabled = true;
       feedback.textContent = "Checking Ollama…";
       try {
         const names = await request({});
+        const previous = select.value;
         select.replaceChildren(new Option("Built-in only", ""));
         for (const name of names)
-          select.add(new Option(name, name, false, name === model));
+          select.add(new Option(name, name, false, name === previous));
         feedback.textContent = names.length
-          ? "Select a chat model with structured output."
-          : "No local chat models found.";
+          ? "Select an installed chat model with structured output."
+          : "No local models found.";
+        discover.textContent = "Refresh installed models";
       } catch (e) {
         feedback.textContent = e.message;
       } finally {
-        b.disabled = false;
+        discover.disabled = false;
       }
     };
-    $("aiEnable").onclick = () => {
-      model = select.value;
+    enable.onclick = async () => {
+      const remote = provider.value === "enterprise";
+      if (remote && (!deployment || !consent.checked)) return;
+      if (!remote && select.value) {
+        enable.disabled =
+          select.disabled =
+          provider.disabled =
+          discover.disabled =
+            true;
+        feedback.textContent = "Checking chat capability…";
+        try {
+          await request({ operation: "check", model: select.value });
+        } catch (e) {
+          feedback.textContent = e.message;
+          return;
+        } finally {
+          enable.disabled =
+            select.disabled =
+            provider.disabled =
+            discover.disabled =
+              false;
+        }
+        if (!modal.open || !select.isConnected) return;
+      }
+      enterpriseHost = remote ? deployment.host : "";
+      model = remote ? deployment.model : select.value;
       clear();
       prompts();
       modal.close();
     };
   };
+  function newReport() {
+    if (enterpriseHost) {
+      enterpriseHost = "";
+      model = "";
+    }
+  }
   document
     .querySelector(".askPanel h2")
     .insertAdjacentHTML("afterbegin", icon("ai-generate"));
-  return { render, clear, reset };
+  return { render, clear, reset, newReport };
 })();

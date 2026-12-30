@@ -17,9 +17,10 @@ import (
 // Keep the model destination out of browser input. Do not forward session
 // headers or use the host proxy, and refuse redirects.
 type advisorService struct {
-	endpoint string
-	client   *http.Client
-	busy     chan struct{}
+	endpoint   string
+	client     *http.Client
+	busy       chan struct{}
+	enterprise *enterpriseProvider
 }
 
 func newAdvisor() *advisorService {
@@ -27,13 +28,18 @@ func newAdvisor() *advisorService {
 	if os.Getenv("SECRETCOMPARE_CONTAINER") == "1" && os.Getenv("SECRETCOMPARE_OLLAMA_HOST") == "host.docker.internal" {
 		endpoint = "http://host.docker.internal:11434"
 	}
-	return &advisorService{endpoint: endpoint, client: &http.Client{
+	a := &advisorService{endpoint: endpoint, client: &http.Client{
 		Transport: &http.Transport{MaxIdleConnsPerHost: 1, IdleConnTimeout: 30 * time.Second},
 		Timeout:   90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, busy: make(chan struct{}, 1)}
+	a.enterprise = configuredEnterprise(a.client)
+	return a
 }
 
 func (a *advisorService) call(ctx context.Context, path string, body, out any) error {
+	return callModel(ctx, a.client, a.endpoint+path, "", "", body, out)
+}
+func callModel(ctx context.Context, client *http.Client, endpoint, header, credential string, body, out any) error {
 	method := http.MethodGet
 	var reader io.Reader
 	if body != nil {
@@ -44,12 +50,15 @@ func (a *advisorService) call(ctx context.Context, path string, body, out any) e
 		reader = bytes.NewReader(raw)
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.endpoint+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	res, err := a.client.Do(req)
+	if header != "" {
+		req.Header.Set(header, credential)
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -57,9 +66,12 @@ func (a *advisorService) call(ctx context.Context, path string, body, out any) e
 	if res.StatusCode != 200 {
 		return errors.New("model unavailable")
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
 	if err != nil {
 		return err
+	}
+	if len(data) > 1<<20 {
+		return errors.New("model response too large")
 	}
 	return json.Unmarshal(data, out)
 }
@@ -72,7 +84,6 @@ func (a *advisorService) localModels(ctx context.Context) ([]string, error) {
 			Name   string
 			Host   string `json:"remote_host"`
 			Remote string `json:"remote_model"`
-			Size   int64
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -83,11 +94,29 @@ func (a *advisorService) localModels(ctx context.Context) ([]string, error) {
 	names := []string{}
 	for _, m := range tags.Models {
 		n := strings.ToLower(m.Name)
-		if m.Host == "" && m.Remote == "" && m.Size > 1024*1024 && modelName.MatchString(m.Name) && !strings.Contains(n, "cloud") && !strings.Contains(n, "embed") {
+		if m.Host == "" && m.Remote == "" && modelName.MatchString(m.Name) && !strings.HasSuffix(n, ":cloud") && !strings.HasSuffix(n, "-cloud") {
 			names = append(names, m.Name)
 		}
 	}
+	slices.Sort(names)
 	return names, nil
+}
+
+func (a *advisorService) checkLocal(ctx context.Context, name string) error {
+	var info struct {
+		Capabilities []string
+		Host         string `json:"remote_host"`
+		Remote       string `json:"remote_model"`
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if err := a.call(ctx, "/api/show", map[string]string{"model": name}, &info); err != nil {
+		return err
+	}
+	if info.Host != "" || info.Remote != "" || !slices.Contains(info.Capabilities, "completion") {
+		return errors.New("not a local chat model")
+	}
+	return nil
 }
 
 type advisorFacts struct {
@@ -130,7 +159,7 @@ type advisorAnswer struct {
 	Filters  map[string]string `json:"filters"`
 }
 
-func (a *advisorService) answer(ctx context.Context, model, question string, facts advisorFacts) (advisorAnswer, error) {
+func answer(ctx context.Context, provider inferenceProvider, model, question string, facts advisorFacts) (advisorAnswer, error) {
 	var result advisorAnswer
 	// Enumerated tokens let the model omit unrelated filters entirely.
 	var choices []string
@@ -148,7 +177,7 @@ func (a *advisorService) answer(ctx context.Context, model, question string, fac
 	}
 	slices.Sort(choices)
 	schema := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"conditions", "guidance"}, "properties": map[string]any{
-		"guidance": map[string]string{"type": "string"}, "conditions": map[string]any{"type": "array", "maxItems": 12, "items": map[string]any{"type": "string", "enum": choices}},
+		"guidance": map[string]string{"type": "string"}, "conditions": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": choices}},
 	}}
 	system := "Translate a secret reuse search into a short list of explicitly requested conditions. Return JSON. Include ONLY conditions explicitly requested. Example: Show P2 on AWS -> [\"risk=P2\",\"provider=AWS\"]. At least 3 accounts -> [\"minAccounts=3\"]. Overdue P1 groups -> [\"due=Overdue\",\"risk=P1\"]. For cross-account use risk=P1. For minimum days since change use age. For unsupported questions return empty conditions and explain limitations. Give brief plain guidance. Never give counts or commands."
 	prompt := map[string]any{"question": question, "allowedConditions": choices}
@@ -159,9 +188,9 @@ func (a *advisorService) answer(ctx context.Context, model, question string, fac
 		schema = map[string]any{"type": "object", "properties": map[string]any{"guidance": map[string]string{"type": "string"}}, "required": []string{"guidance"}, "additionalProperties": false}
 	}
 	content, _ := json.Marshal(prompt)
-	payload := map[string]any{"model": model, "stream": false, "format": schema, "options": map[string]int{"temperature": 0, "num_predict": 480}, "messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": string(content)}}}
-	var response struct{ Message struct{ Content string } }
-	if err := a.call(ctx, "/api/chat", payload, &response); err != nil {
+	messages := []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": string(content)}}
+	reply, err := provider.complete(ctx, model, messages, schema)
+	if err != nil {
 		return result, err
 	}
 	invalid := errors.New("unsupported model reply")
@@ -169,7 +198,7 @@ func (a *advisorService) answer(ctx context.Context, model, question string, fac
 		Guidance   string
 		Conditions []string
 	}
-	if json.Unmarshal([]byte(response.Message.Content), &answer) != nil || len(answer.Guidance) > 2400 || strings.TrimSpace(answer.Guidance) == "" || len(answer.Conditions) > 12 {
+	if json.Unmarshal([]byte(reply), &answer) != nil || len(answer.Guidance) > 2400 || strings.TrimSpace(answer.Guidance) == "" || len(answer.Conditions) > 12 {
 		return result, invalid
 	}
 	result.Guidance = answer.Guidance
@@ -195,13 +224,29 @@ func (a *advisorService) answer(ctx context.Context, model, question string, fac
 
 func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Model, Question string
-		Facts           advisorFacts
+		Model, Question, Provider, Operation string
+		Consent                              bool
+		Facts                                advisorFacts
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF || len(input.Question) > 2400 || ((input.Model == "") != (strings.TrimSpace(input.Question) == "")) {
+	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF || len(input.Question) > 2400 {
 		http.Error(w, "Invalid advisor request.", 400)
+		return
+	}
+	if input.Operation == "info" {
+		out := map[string]string{}
+		if a.enterprise != nil {
+			out["host"] = a.enterprise.host
+			out["model"] = a.enterprise.model
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	check := input.Operation == "check"
+	if (input.Operation != "" && !check) || (check && (input.Model == "" || input.Question != "")) || (!check && ((input.Model == "") != (strings.TrimSpace(input.Question) == ""))) {
+		http.Error(w, "Invalid advisor operation.", 400)
 		return
 	}
 	select {
@@ -211,25 +256,44 @@ func (a *advisorService) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Advisor is busy.", 409)
 		return
 	}
-	names, err := a.localModels(r.Context())
+	var provider inferenceProvider
+	switch input.Provider {
+	case "enterprise":
+		if a.enterprise == nil || !input.Consent || input.Model != a.enterprise.model || check {
+			http.Error(w, "Enterprise inference requires a configured deployment and explicit consent.", 403)
+			return
+		}
+		provider = a.enterprise
+	case "", "ollama":
+		names, err := a.localModels(r.Context())
+		if err != nil {
+			http.Error(w, "Cannot reach local Ollama. Check Data controls or use built-in guidance.", 503)
+			return
+		}
+		if input.Model == "" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(names)
+			return
+		}
+		if !slices.Contains(names, input.Model) || a.checkLocal(r.Context(), input.Model) != nil {
+			http.Error(w, "Choose an installed local chat model. Embedding-only, remote and unverifiable models cannot be used.", 400)
+			return
+		}
+		if check {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "{}")
+			return
+		}
+		provider = a
+	default:
+		http.Error(w, "Unknown provider.", 400)
+		return
+	}
+	result, err := answer(r.Context(), provider, input.Model, input.Question, input.Facts)
 	if err != nil {
-		http.Error(w, "Cannot reach local Ollama. Check Data controls or use built-in guidance.", 503)
-		return
-	}
-	if input.Model == "" {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(names)
-		return
-	}
-	if !slices.Contains(names, input.Model) {
-		http.Error(w, "Select an installed local model in Data controls.", 400)
-		return
-	}
-	answer, err := a.answer(r.Context(), input.Model, input.Question, input.Facts)
-	if err != nil {
-		http.Error(w, "No valid answer. Retry with a local model that supports structured output.", 502)
+		http.Error(w, "No valid answer. Check the model, credentials and structured output support.", 502)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(answer)
+	_ = json.NewEncoder(w).Encode(result)
 }

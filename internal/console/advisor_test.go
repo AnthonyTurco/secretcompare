@@ -22,6 +22,8 @@ func TestAdvisorBoundary(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/tags":
 			io.WriteString(w, `{"models":[{"name":"local:1","size":2000000},{"name":"remote","remote_host":"https://example.invalid","size":5000000},{"name":"other:cloud","size":4000000},{"name":"alias","remote_model":"remote","size":5000000}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["completion"]}`)
 		case "/api/chat":
 			chat.Add(1)
 			body, _ := io.ReadAll(r.Body)
@@ -94,5 +96,91 @@ func TestAdvisorSessionAndRedirect(t *testing.T) {
 	s.endpoint = redirect.URL
 	if _, err := s.localModels(context.Background()); err == nil {
 		t.Fatal("accepted model redirect")
+	}
+}
+
+func TestEnterpriseOptIn(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/openai/v1/chat/completions" || r.Header.Get("X-Session") != "" {
+			t.Error("unexpected route or session header")
+		}
+		if r.Header.Get("Authorization") != "Bearer fixture-key" && r.Header.Get("api-key") != "fixture-key" {
+			t.Error("missing service credential")
+		}
+		raw, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(raw), "json_schema") || strings.Contains(string(raw), "fixture-key") {
+			t.Error("invalid completion request")
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"{\"guidance\":\"Check coverage.\",\"conditions\":[\"risk=P1\"]}"}}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("SECRETCOMPARE_AI_MODEL", "deployment")
+	t.Setenv("SECRETCOMPARE_AI_KEY", "fixture-key")
+	t.Setenv("SECRETCOMPARE_AI_ENDPOINT", server.URL+"/openai/v1/chat/completions")
+	for _, auth := range []string{"bearer", "api-key"} {
+		t.Setenv("SECRETCOMPARE_AI_AUTH", auth)
+		a := newAdvisor()
+		a.client.Transport = server.Client().Transport
+		call := func(body string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			a.serve(w, httptest.NewRequest("POST", "/api/advisor", strings.NewReader(body)))
+			if strings.Contains(w.Body.String(), "fixture-key") {
+				t.Fatal("secret leaked")
+			}
+			return w
+		}
+		before := calls.Load()
+		if w := call(`{"operation":"info"}`); w.Code != 200 || !strings.Contains(w.Body.String(), "deployment") {
+			t.Fatal(w.Body.String())
+		}
+		if call(`{"provider":"enterprise","model":"deployment","question":"P1"}`).Code != 403 {
+			t.Fatal("missing consent accepted")
+		}
+		if call(`{"provider":"enterprise","model":"other","question":"P1","consent":true}`).Code != 403 {
+			t.Fatal("overrode deployment")
+		}
+		if calls.Load() != before {
+			t.Fatal("premature inference")
+		}
+		if w := call(`{"provider":"enterprise","model":"deployment","question":"P1","consent":true}`); w.Code != 200 || !strings.Contains(w.Body.String(), "P1") {
+			t.Fatal(w.Body.String())
+		}
+	}
+	for _, endpoint := range []string{"http://example.org/chat/completions", "https://user:pass@example.org/chat/completions", "https://example.org/chat/completions?key=foo", "https://example.org/api/chat"} {
+		t.Setenv("SECRETCOMPARE_AI_ENDPOINT", endpoint)
+		if newAdvisor().enterprise != nil {
+			t.Fatal("accepted unsafe endpoint")
+		}
+	}
+}
+
+func TestLocalModelCapabilities(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"myteam/cloudsecurity:latest"},{"name":"tiny:1"},{"name":"vectors:1"}]}`)
+		case "/api/show":
+			var m struct{ Model string }
+			json.NewDecoder(r.Body).Decode(&m)
+			if m.Model == "vectors:1" {
+				io.WriteString(w, `{"capabilities":["embedding"]}`)
+				return
+			}
+			io.WriteString(w, `{"capabilities":["completion","vision"]}`)
+		default:
+			t.Error("unexpected inference")
+		}
+	}))
+	defer server.Close()
+	a := newAdvisor()
+	a.endpoint = server.URL
+	models, err := a.localModels(context.Background())
+	if err != nil || len(models) != 3 {
+		t.Fatal(models, err)
+	}
+	if a.checkLocal(context.Background(), "vectors:1") == nil || a.checkLocal(context.Background(), "tiny:1") != nil {
+		t.Fatal("invalid capability check")
 	}
 }
