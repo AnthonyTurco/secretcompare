@@ -20,6 +20,14 @@
           ? "Incomplete coverage"
           : "Complete coverage",
     ].join(" · ");
+    if (m.csv_repeated_fields) {
+      $("reportSummary").textContent +=
+        " Combined " +
+        plural(m.csv_repeated_fields, "repeated field") +
+        " within secrets. Excluded " +
+        plural(m.csv_single_secret_groups || 0, "single-secret group") +
+        ".";
+    }
     options.hidden = importing;
     $("confirmReport").hidden = !importing;
     $("replaceHint").hidden = !importing;

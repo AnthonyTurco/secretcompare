@@ -23,28 +23,30 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.2.2"
+const Version = "0.2.3"
 
 // Meta is the run summary.
 type Meta struct {
-	CoverageUnknown  bool           `json:"coverage_unknown,omitempty"`
-	CSVChecksum      string         `json:"csv_sha256,omitempty"`
-	Only             string         `json:"only,omitempty"`
-	Tool             string         `json:"tool"`
-	Version          string         `json:"version"`
-	RunID            string         `json:"run_id"`
-	Started          time.Time      `json:"started"`
-	Finished         time.Time      `json:"finished"`
-	Duration         string         `json:"duration"`
-	Accounts         int            `json:"accounts"`
-	Vaults           int            `json:"vaults"`
-	SecretsScanned   int            `json:"secrets_scanned"`
-	SecretsSkipped   int            `json:"secrets_skipped"`
-	Suppressed       int            `json:"suppressed_low_entropy"`
-	BucketsTotal     int            `json:"buckets_total"`
-	Findings         int            `json:"findings"`
-	ByClassification map[string]int `json:"by_classification,omitempty"`
-	Incomplete       bool           `json:"incomplete"`
+	RepeatedFields     int            `json:"csv_repeated_fields,omitempty"`
+	SingleSecretGroups int            `json:"csv_single_secret_groups,omitempty"`
+	CoverageUnknown    bool           `json:"coverage_unknown,omitempty"`
+	CSVChecksum        string         `json:"csv_sha256,omitempty"`
+	Only               string         `json:"only,omitempty"`
+	Tool               string         `json:"tool"`
+	Version            string         `json:"version"`
+	RunID              string         `json:"run_id"`
+	Started            time.Time      `json:"started"`
+	Finished           time.Time      `json:"finished"`
+	Duration           string         `json:"duration"`
+	Accounts           int            `json:"accounts"`
+	Vaults             int            `json:"vaults"`
+	SecretsScanned     int            `json:"secrets_scanned"`
+	SecretsSkipped     int            `json:"secrets_skipped"`
+	Suppressed         int            `json:"suppressed_low_entropy"`
+	BucketsTotal       int            `json:"buckets_total"`
+	Findings           int            `json:"findings"`
+	ByClassification   map[string]int `json:"by_classification,omitempty"`
+	Incomplete         bool           `json:"incomplete"`
 }
 
 // Document is the full machine-readable result.
