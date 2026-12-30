@@ -2,7 +2,7 @@
 (() => {
   const dialog = $("exchange");
   const options = $("reportOptions");
-  let pending;
+  let pending, exporting;
   function showSummary(data, fileName) {
     const m = data.meta;
     const importing = !!fileName;
@@ -28,6 +28,15 @@
         plural(m.csv_single_secret_groups || 0, "single-secret group") +
         ".";
     }
+    if (m.filtered)
+      $("reportSummary").textContent +=
+        " · Filtered subset with full group membership, including locations outside the filter.";
+    $("exportChoice").hidden = importing || !isFiltered();
+    const empty = !data.coverage.length;
+    for (const id of ["json", "csv", "sidecar", "xlsx"]) $(id).disabled = empty;
+    if (empty)
+      $("reportSummary").textContent +=
+        " No matching vaults. Choose the entire report to export.";
     options.hidden = importing;
     $("confirmReport").hidden = !importing;
     $("replaceHint").hidden = !importing;
@@ -35,7 +44,7 @@
       ? "Check the scope before importing"
       : "Sensitive inventory · Keep downloads private";
     $("exchangeError").hidden = true;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
   async function convert(from, to, body, side) {
     const headers = { "X-Session": key };
@@ -48,7 +57,18 @@
     if (!response.ok) throw Error((await response.text()).trim());
     return response;
   }
-  $("formats").onclick = $("save").onclick = () => showSummary(doc);
+  function chooseExport() {
+    exporting = Reporting.select(
+      reportWithEdits(),
+      $("exportScope").value === "view" ? filters : {},
+    );
+    showSummary(exporting);
+  }
+  $("exportScope").onchange = chooseExport;
+  $("formats").onclick = $("save").onclick = () => {
+    $("exportScope").value = "view";
+    chooseExport();
+  };
   $("closeExchange").onclick = () => dialog.close();
   dialog.onclose = () => {
     pending = null;
@@ -65,11 +85,12 @@
     ["sidecar", "coverage", "csv.coverage.json"],
   ]) {
     $(id).onclick = async () => {
-      const remediation = Object.fromEntries(
-        [...owners].map(([i, a]) => [groups[i].label, a]),
-      );
-      const content = JSON.stringify({ ...doc, remediation }, null, 2);
-      const name = "secretcompare.report." + ext;
+      const content = JSON.stringify(exporting, null, 2);
+      const name =
+        "secretcompare." +
+        (exporting.meta.filtered ? "filtered." : "") +
+        "report." +
+        ext;
       $("exchangeError").hidden = true;
       if (to === "json") {
         download(name, content, "application/json");
@@ -94,13 +115,18 @@
     };
   }
   $("import").onclick = () => $("file").click();
-  $("file").onchange = async (e) => {
+  $("file").onchange = (e) => readFiles(e, false);
+  $("compareFile").onclick = () => $("baselineFile").click();
+  $("baselineFile").onchange = (e) => readFiles(e, true);
+  async function readFiles(e, compare) {
+    const current = doc,
+      trigger = $(compare ? "compareFile" : "import");
     const files = Array.from(e.target.files);
     e.target.value = "";
     if (!files.length) return;
     const side = files.find((f) => /\.coverage\.json$/i.test(f.name));
     const primary = files.filter((f) => f !== side);
-    $("import").disabled = true;
+    trigger.disabled = true;
     try {
       const file = primary[0],
         from = file?.name.split(".").pop().toLowerCase();
@@ -118,12 +144,20 @@
       )
         throw Error("Choose non-empty files up to 32 MiB combined.");
       const response = await convert(from, "json", file, side);
-      pending = await response.json();
+      const data = await response.json();
+      if (doc !== current) return;
+      if (compare) {
+        baseline = data;
+        renderHistory();
+        notice("");
+        return;
+      }
+      pending = data;
       showSummary(pending, file.name);
     } catch (err) {
       notice(err.message);
     } finally {
-      $("import").disabled = false;
+      trigger.disabled = false;
     }
-  };
+  }
 })();

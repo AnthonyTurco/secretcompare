@@ -25,29 +25,6 @@ const esc = (x) =>
   );
 const num = (x) => Number(x || 0).toLocaleString("en-US");
 const plural = (n, s) => num(n) + " " + s + (n === 1 ? "" : "s");
-const uniq = (xs) => [...new Set(xs)];
-const cloud = (m) => (m.vault_id.startsWith("azure:") ? "Azure" : "AWS");
-const region = (m) => m.vault_id.split(":")[2] || "Unknown";
-const vault = (m) => m.vault_id.split(":").slice(3).join(":") || region(m);
-const accounts = (f) => uniq(f.members.map((m) => m.account_id));
-const vaults = (f) => uniq(f.members.map((m) => m.vault_id));
-const category = (f) =>
-  uniq(f.members.map(cloud)).length > 1
-    ? "Cross-cloud"
-    : {
-        "cross-account": "Cross-account",
-        "cross-region": "Cross-region",
-        "cross-vault": "Cross-vault",
-        "same-vault": "Same vault",
-      }[f.classification] || "Other";
-const status = (f) =>
-  f.verified
-    ? f.unverified
-      ? "Partially verified"
-      : "Verified"
-    : "Unverified";
-const priority = (f) =>
-  accounts(f).length > 1 ? 1 : vaults(f).length > 1 ? 2 : 3;
 const idShort = (id) =>
   id.length > 16 ? id.slice(0, 8) + "…" + id.slice(-5) : id;
 const pill = (label, cl = "") =>
@@ -118,6 +95,9 @@ function demo() {
       account_id: coverage[j].account_id,
       vault_id: coverage[j].vault_id,
       secret_name: names[k],
+      last_changed: new Date(
+        Date.now() - 86400000 * (31 + i * 48 + k * 23),
+      ).toISOString(),
       version_stage: j >= 4 && j <= 6 ? "latest" : "AWSCURRENT",
     })),
   }));
@@ -135,6 +115,8 @@ function demo() {
 }
 let doc,
   groups,
+  allGroups,
+  scoped,
   selected,
   tab = "overview",
   page = 0,
@@ -196,17 +178,18 @@ function load(data, example = false) {
   sample = example || data.meta.run_id === "sample";
   owners.clear();
   page = 0;
-  groups = [...rows].sort(
+  allGroups = [...rows].sort(
     (a, b) =>
       accounts(b).length - accounts(a).length ||
       vaults(b).length - vaults(a).length ||
       b.members.length - a.members.length,
   );
-  groups.forEach((f, i) => {
+  allGroups.forEach((f) => {
     if (Object.hasOwn(data.remediation || {}, f.label))
-      owners.set(i, data.remediation[f.label]);
+      owners.set(f.label, data.remediation[f.label]);
   });
-  selected = groups[0];
+  selected = allGroups[0];
+  resetReporting();
   $("exposure").replaceChildren();
   $("groups").replaceChildren();
   $("diagram").replaceChildren();
@@ -232,29 +215,38 @@ function load(data, example = false) {
   const gaps =
     doc.meta.incomplete ||
     doc.meta.secrets_skipped > 0 ||
-    groups.some((f) => f.unverified > 0) ||
+    allGroups.some((f) => f.unverified > 0) ||
     doc.coverage.some(
       (c) =>
         c.status !== "ok" ||
         c.truncated ||
+        c.capped ||
         c.skipped ||
         c.verification_failures ||
         c.region_fallback,
     );
   $("incomplete").hidden = !gaps;
   $("incomplete").innerHTML =
-    (doc.meta.coverage_unknown
-      ? "CSV without coverage. Totals are unknown. Only affected vaults are shown. "
-      : "Coverage incomplete. Resolve missing reads before treating this as a full inventory. ") +
+    (doc.meta.filtered
+      ? "Imported subset. Reload the original for full coverage. "
+      : doc.meta.coverage_unknown
+        ? "CSV without coverage. Totals are unknown. Only affected vaults are shown. "
+        : "Coverage incomplete. Resolve missing reads before treating this as a full inventory. ") +
     '<button id="seeGaps">View coverage →</button>';
-  $("seeGaps").onclick = () => switchTab("coverage");
+  $("seeGaps").onclick = () => {
+    clearFilters();
+    switchTab("coverage");
+  };
+  refreshView("overview");
+}
+function renderMetrics() {
   const members = groups.flatMap((f) => f.members);
-  const n = uniq(members.map((m) => m.vault_id + "|" + m.secret_name)).length;
+  const n = uniq(members.map(Reporting.locationKey)).length;
   const metrics = [
     [
       "Secrets scanned",
-      doc.meta.coverage_unknown ? null : doc.meta.secrets_scanned,
-      plural(doc.coverage.length, "vault") + " in scope",
+      scoped.meta.coverage_unknown ? null : scoped.meta.secrets_scanned,
+      plural(scoped.coverage.length, "vault") + " in scope",
       "vault",
     ],
     [
@@ -268,7 +260,9 @@ function load(data, example = false) {
     [
       "Accounts affected",
       uniq(members.map((m) => m.account_id)).length,
-      "Of " + uniq(doc.coverage.map((c) => c.account_id)).length + " in scope",
+      "Of " +
+        uniq(scoped.coverage.map((c) => c.account_id)).length +
+        " in scope",
       "graph",
     ],
   ];
@@ -285,7 +279,6 @@ function load(data, example = false) {
         "</div></div>",
     )
     .join("");
-  switchTab("overview");
 }
 function switchTab(next) {
   tab = next;
@@ -297,10 +290,14 @@ function switchTab(next) {
     overview: "Secret reuse overview",
     coverage: "Scan coverage",
     plan: "Remediation plan",
+    reports: "Reports",
+    history: "Compare scans",
   }[tab];
   if (tab === "overview") renderGroups();
   else if (tab === "coverage") coverage();
-  else renderPlan();
+  else if (tab === "plan") renderPlan();
+  else if (tab === "reports") renderReports();
+  else renderHistory();
 }
 document
   .querySelectorAll("[data-tab]")
@@ -368,13 +365,19 @@ function renderMatrix(visible) {
       const cells = ids
         .map((id) => {
           const n = counts[i].get(id) || 0;
-          return (
-            '<td><span class="heat level' +
-            Math.min(n, 3) +
-            '">' +
-            (n ? num(n) : "–") +
-            "</span></td>"
-          );
+          return n
+            ? '<td><button class="heat level' +
+                Math.min(n, 3) +
+                '" data-row="' +
+                i +
+                '" data-account="' +
+                esc(id) +
+                '" aria-label="' +
+                esc(f.label + " · " + id + " · " + plural(n, "secret")) +
+                '">' +
+                num(n) +
+                "</button></td>"
+            : '<td><span class="heat">–</span></td>';
         })
         .join("");
       return (
@@ -399,22 +402,15 @@ function renderMatrix(visible) {
       rows +
       "</tbody></table></div>"
     : '<div class="empty">No matching groups</div>';
+  for (const button of $("exposure").querySelectorAll("[data-row]"))
+    button.onclick = () => {
+      selected = visible[button.dataset.row];
+      renderGroups();
+      showLocations(selected, button.dataset.account);
+    };
 }
 function renderGroups() {
-  const q = $("query").value.trim().toLowerCase(),
-    filter = $("filter").value;
-  const items = groups.filter(
-    (f) =>
-      (!filter || category(f) === filter) &&
-      (!q ||
-        f.label.toLowerCase().includes(q) ||
-        f.members.some((m) =>
-          [m.secret_name, m.account_id, m.vault_id, m.field]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
-        )),
-  );
+  const items = groups;
   const visible = items.slice(page * pageSize, (page + 1) * pageSize);
   if (!visible.includes(selected)) selected = visible[0];
   $("count").textContent = num(items.length) + " total";
@@ -475,11 +471,6 @@ function renderGroups() {
   };
   renderMap();
 }
-for (const id of ["filter", "query"])
-  $(id).oninput = () => {
-    page = 0;
-    renderGroups();
-  };
 function renderMap() {
   const f = selected;
   $("remediate").hidden = !f;
@@ -495,7 +486,7 @@ function renderMap() {
     $("summary").textContent = "";
     $("diagram").innerHTML =
       '<div class="empty">' +
-      (groups.length
+      (allGroups.length
         ? "Clear your filters to see all matches."
         : !$("incomplete").hidden
           ? "No matches reported. Coverage is incomplete."
@@ -532,7 +523,9 @@ function renderMap() {
           .map((id) => {
             const ms = byID.get(id);
             return (
-              '<div class="branch"><b>' +
+              '<button class="branch" data-account="' +
+              esc(id) +
+              '"><b>' +
               cloud(ms[0]) +
               " · " +
               esc(idShort(id)) +
@@ -540,7 +533,7 @@ function renderMap() {
               plural(ms.length, "secret") +
               " in " +
               plural(uniq(ms.map((m) => m.vault_id)).length, "vault") +
-              "</div>"
+              "</button>"
             );
           })
           .join("") +
@@ -568,7 +561,9 @@ function renderMap() {
           Math.min(16, 2 + ms.length * 2.3) +
           '" stroke-linecap="round"/>';
         nodes +=
-          '<g transform="translate(390 ' +
+          '<g role="button" tabindex="0" data-account="' +
+          esc(id) +
+          '" transform="translate(390 ' +
           (cy - 28) +
           ')"><title>' +
           esc(id) +
@@ -591,7 +586,7 @@ function renderMap() {
           "</text></g>";
       });
       $("diagram").innerHTML =
-        '<svg role="img" aria-label="Affected accounts for ' +
+        '<svg role="group" aria-label="Affected accounts for ' +
         esc(f.label) +
         '" viewBox="0 0 690 ' +
         h +
@@ -610,28 +605,58 @@ function renderMap() {
         "</svg>";
     }
   }
-  $("locations").innerHTML = table(
-    [
-      "Secret name",
-      "Cloud",
-      "Account / subscription",
-      "Region",
-      "Vault",
-      "Version",
-    ],
-    f.members.map((m) => [
-      m.secret_name + (m.field ? " · " + m.field : ""),
-      cloud(m),
-      m.account_id,
-      region(m),
-      vault(m),
-      m.version_stage,
-    ]),
-  );
+  for (const el of $("diagram").querySelectorAll("[data-account]")) {
+    el.onclick = () => showLocations(f, el.dataset.account);
+    if (el.localName === "g")
+      el.onkeydown = (e) => {
+        if (["Enter", " "].includes(e.key)) {
+          e.preventDefault();
+          el.onclick();
+        }
+      };
+  }
+  showLocations(f);
+}
+function showLocations(f, id) {
+  const members = id ? f.members.filter((m) => m.account_id === id) : f.members;
+  $("locations").innerHTML =
+    (id
+      ? '<button class="link" id="allLocations">Show all locations</button>'
+      : "") +
+    table(
+      [
+        "Secret name",
+        "Cloud",
+        "Account / subscription",
+        "Region",
+        "Vault",
+        "Version",
+        "Environment (inferred)",
+        "Last changed",
+      ],
+      members.map((m) => [
+        m.secret_name + (m.field ? " · " + m.field : ""),
+        cloud(m),
+        m.account_id,
+        region(m),
+        vault(m),
+        m.version_stage,
+        Reporting.environment(m),
+        m.last_changed?.slice(0, 10) || "Unknown",
+      ]),
+    );
+  if (id) {
+    $("allLocations").onclick = () => showLocations(f);
+    $("allLocations").focus();
+  }
 }
 function coverage() {
   $("coverageStatus").innerHTML = pill(
-    $("incomplete").hidden ? "Complete" : "Incomplete",
+    scoped.meta.filtered
+      ? "Filtered"
+      : $("incomplete").hidden
+        ? "Complete"
+        : "Incomplete",
     $("incomplete").hidden ? "" : "warn",
   );
   $("vaults").innerHTML = table(
@@ -645,7 +670,7 @@ function coverage() {
       "Skipped",
       "Notes",
     ],
-    doc.coverage.map((c) => [
+    scoped.coverage.map((c) => [
       cloud(c),
       c.account_id,
       vault(c),
@@ -656,13 +681,13 @@ function coverage() {
       gapNotes(c),
     ]),
   );
-  $("iam").hidden = !doc.read_only?.length;
+  $("iam").hidden = !scoped.read_only?.length;
   if (!$("iam").hidden)
     $("iam").innerHTML =
       '<div class="panelhead"><h2>AWS permission simulation</h2></div>' +
       table(
         ["Account", "Result", "Details"],
-        doc.read_only.map((r) => [
+        scoped.read_only.map((r) => [
           r.account_id,
           r.allowed?.length ? "Fail" : r.checked ? "Pass" : "Unverified",
           r.allowed?.join(", ") || r.note || "Simulated actions denied",
@@ -683,15 +708,16 @@ function gapNotes(c) {
 }
 
 function planHTML(edit) {
-  const gaps = doc.coverage.filter(
+  const gaps = scoped.coverage.filter(
     (c) =>
       c.status !== "ok" ||
       c.truncated ||
+      c.capped ||
       c.skipped ||
       c.verification_failures ||
       c.region_fallback,
   );
-  const risks = (doc.read_only || []).filter(
+  const risks = (scoped.read_only || []).filter(
     (r) => !r.checked || r.allowed?.length,
   );
   const pre =
@@ -729,7 +755,7 @@ function planHTML(edit) {
     pre +
     (groups
       .map((f, i) => {
-        const o = owners.get(i) || {};
+        const o = owners.get(f.label) || {};
         const statuses = [
           "Open",
           "In progress",
@@ -799,7 +825,12 @@ function renderPlan() {
   $("planbody").oninput = (e) => {
     const t = e.target,
       i = Number(t.dataset.i);
-    owners.set(i, { ...owners.get(i), [t.dataset.name]: t.value });
+    owners.set(groups[i].label, {
+      ...owners.get(groups[i].label),
+      [t.dataset.name]: t.value,
+    });
+    if (t.dataset.name === "owner" && !$("facets").hidden) renderFilters();
+    if (["owner", "status", "due"].includes(t.dataset.name)) scheduleUpdate(t);
   };
 }
 function download(name, text, type) {
@@ -818,14 +849,23 @@ function planDoc() {
     " · Generated " +
     esc(new Date().toISOString()) +
     "</p><p>" +
-    (doc.meta.coverage_unknown ? "Unknown" : num(doc.meta.secrets_scanned)) +
+    (scoped.meta.coverage_unknown
+      ? "Unknown"
+      : num(scoped.meta.secrets_scanned)) +
     " secrets scanned · " +
-    plural(doc.coverage.length, "vault") +
+    plural(scoped.coverage.length, "vault") +
     " · " +
     plural(groups.length, "reuse group") +
     " · " +
-    ($("incomplete").hidden ? "Complete" : "Incomplete") +
+    (scoped.meta.filtered
+      ? "Filtered"
+      : $("incomplete").hidden
+        ? "Complete"
+        : "Incomplete") +
     " reported coverage</p>" +
+    "<p>" +
+    esc(viewCaption()) +
+    "</p>" +
     planHTML(false) +
     "<footer>Scope is limited to the findings in this report. Secret Compare does not change credentials.</footer></body></html>"
   );
@@ -838,4 +878,10 @@ $("export").onclick = () =>
   );
 $("print").onclick = () => window.print();
 window.matchMedia("(max-width:569px)").addEventListener("change", renderMap);
-load(demo(), true);
+
+window.addEventListener("beforeprint", () => {
+  if (tab === "plan") $("planbody").innerHTML = reportHead() + planHTML(false);
+});
+window.addEventListener("afterprint", () => {
+  if (tab === "plan") renderPlan();
+});

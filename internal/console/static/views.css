@@ -1,0 +1,255 @@
+#reportTools {
+  background: white;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+}
+.bar,
+#chips,
+#viewList > div,
+#viewDialog .row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+.bar input {
+  flex: 1 1 260px;
+}
+.bar select {
+  width: 160px;
+}
+.bar button,
+#viewList button {
+  background: white;
+  color: #0043ce;
+  border: 1px solid #0f62fe;
+  padding: 0 14px;
+  min-height: 40px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.bar button:hover,
+.bar [aria-expanded="true"],
+#viewList button:hover {
+  background: #edf5ff;
+}
+#facets,
+.reportGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+#facets label,
+#viewDialog label,
+#exportChoice {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  font-size: 13px;
+}
+#facets select,
+#facets input,
+.bar input,
+.bar select,
+#viewName,
+#exportScope {
+  background: #f4f4f4;
+  border: 0;
+  border-bottom: 1px solid #8d8d8d;
+  padding: 8px;
+  min-width: 0;
+  min-height: 40px;
+  font: inherit;
+}
+#facets select[multiple] {
+  height: 76px;
+  padding: 4px;
+}
+#facets p {
+  grid-column: 1/-1;
+  margin: 0;
+  color: #525252;
+  font-size: 13px;
+}
+#chips {
+  padding-top: 0;
+  overflow-wrap: anywhere;
+}
+#chips [data-clear] {
+  border: 0;
+  border-radius: 20px;
+  padding: 5px 12px;
+  background: #d0e2ff;
+  color: #002d9c;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#chips small {
+  margin-left: auto;
+}
+#viewDialog {
+  width: min(560px, 94vw);
+  padding: 0;
+}
+#viewDialog .formbody,
+#reportBody,
+#comparison {
+  padding: 0 22px 20px;
+  overflow-wrap: anywhere;
+}
+#viewList > div,
+#viewDialog .row {
+  padding: 10px 0;
+}
+#viewList button:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#exportChoice {
+  margin: 10px 0;
+  grid-column: 1/-1;
+}
+#reportBody h2 {
+  font-size: 24px;
+}
+.scopeLine {
+  color: #525252;
+  font-size: 13px;
+}
+.reportGrid {
+  grid-template-columns: 1fr 1fr;
+  padding: 12px 0;
+}
+.reportGrid section {
+  background: #f4f4f4;
+  padding: 0 18px 12px;
+  min-width: 0;
+}
+.breakdown {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr 30% 24px;
+  text-align: left;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border: none;
+  background: transparent;
+  color: #0043ce;
+}
+.breakdown:hover {
+  background: #edf5ff;
+}
+.breakdown progress {
+  width: 100%;
+  accent-color: #0f62fe;
+}
+#comparison .tablewrap {
+  margin: 16px 0;
+}
+#comparison td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.heat {
+  width: 100%;
+  border: none;
+}
+button.branch {
+  display: block;
+  text-align: left;
+  width: calc(100% - 28px);
+}
+[data-account] {
+  cursor: pointer;
+}
+[data-account]:hover,
+[data-account]:focus-visible {
+  outline: 2px solid #0f62fe;
+  outline-offset: -2px;
+}
+@media (max-width: 900px) {
+  #facets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .reportGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .bar > * {
+    flex: 1 1 auto;
+  }
+  .bar select,
+  .bar input {
+    width: 100%;
+  }
+  #facets {
+    grid-template-columns: 1fr;
+  }
+  .bar button {
+    justify-content: center;
+    padding: 0 6px;
+  }
+  #reports .views {
+    flex-wrap: wrap;
+  }
+  #chips small {
+    margin: 0;
+  }
+}
+@media print {
+  #reportTools,
+  .views,
+  nav {
+    display: none !important;
+  }
+  .breakdown {
+    display: grid !important;
+  }
+  .tablewrap {
+    overflow: visible;
+  }
+  table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+  }
+  th,
+  td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 9px;
+    padding: 4px;
+  }
+  tr,
+  .reportGrid {
+    break-inside: avoid;
+  }
+  #reportBody {
+    padding: 0;
+  }
+}
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  #reports .panelhead {
+    display: none;
+  }
+  .reportGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .scopeLine::before {
+    content: "SECRET COMPARE  /  SENSITIVE  ·  ";
+    font-weight: 600;
+  }
+  .work {
+    overflow-wrap: anywhere;
+  }
+}

@@ -23,12 +23,13 @@ import (
 )
 
 // Version is the tool version, stamped into every report.
-const Version = "0.2.3"
+const Version = "0.3.0"
 
 // Meta is the run summary.
 type Meta struct {
 	RepeatedFields     int            `json:"csv_repeated_fields,omitempty"`
 	SingleSecretGroups int            `json:"csv_single_secret_groups,omitempty"`
+	Filtered           bool           `json:"filtered,omitempty"`
 	CoverageUnknown    bool           `json:"coverage_unknown,omitempty"`
 	CSVChecksum        string         `json:"csv_sha256,omitempty"`
 	Only               string         `json:"only,omitempty"`
@@ -156,6 +157,9 @@ func WriteCSV(w io.Writer, doc Document) error {
 	if doc.Meta.RunID == "sample" {
 		header = append(header, "run_id")
 	}
+	if doc.Meta.Filtered {
+		header = append(header, "filtered")
+	}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
@@ -175,6 +179,9 @@ func WriteCSV(w io.Writer, doc Document) error {
 			}
 			for i, v := range row {
 				row[i] = csvCell(v)
+			}
+			if doc.Meta.Filtered {
+				row = append(row, "true")
 			}
 			if err := cw.Write(row); err != nil {
 				return err

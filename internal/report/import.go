@@ -94,7 +94,7 @@ func (d *Document) validate() error {
 	covered := map[string]string{}
 	total := 0
 	accounts := map[string]bool{}
-	m.Incomplete = m.Incomplete || m.CoverageUnknown || m.SecretsSkipped > 0
+	m.Incomplete = m.Incomplete || m.Filtered || m.CoverageUnknown || m.SecretsSkipped > 0
 	for _, c := range d.Coverage {
 		if c.AccountID == "" || c.VaultID == "" || covered[c.VaultID] != "" || c.Status == "" || c.Scanned < 0 || c.Skipped < 0 {
 			return errInvalid
@@ -200,6 +200,14 @@ func readCSV(data, companion []byte) (Document, error) {
 	if _, ok := cols["field"]; ok {
 		required = append(required, "field")
 	}
+	_, filtered := cols["filtered"]
+	if len(companion) > 0 && d.Meta.Filtered != filtered {
+		return d, errors.New("CSV filter scope differs from coverage file")
+	}
+	if filtered {
+		required = append(required, "filtered")
+		d.Meta.Filtered = true
+	}
 	_, hasRun := cols["run_id"]
 	if hasRun {
 		required = append(required, "run_id")
@@ -241,6 +249,9 @@ func readCSV(data, companion []byte) (Document, error) {
 				return s[1:]
 			}
 			return s
+		}
+		if filtered && get("filtered") != "true" {
+			return d, fmt.Errorf("CSV record %d: invalid filtered marker", line)
 		}
 		if hasRun {
 			id := get("run_id")

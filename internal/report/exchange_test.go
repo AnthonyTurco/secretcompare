@@ -191,3 +191,32 @@ func TestFirstCLIExport(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+func TestFilteredSubsetExchange(t *testing.T) {
+	d := exchangeFixture()
+	d.Meta.Filtered = true
+	var csv, xlsx bytes.Buffer
+	if err := WriteCSV(&csv, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteWorkbook(&xlsx, d); err != nil {
+		t.Fatal(err)
+	}
+	side, err := CSVCompanion(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(side)
+	raw, _ := json.Marshal(d)
+	for _, tc := range []struct {
+		kind        string
+		data, extra []byte
+	}{
+		{"json", raw, nil}, {"xlsx", xlsx.Bytes(), nil}, {"csv", csv.Bytes(), payload}, {"csv", csv.Bytes(), nil},
+	} {
+		got, err := Import(tc.kind, tc.data, tc.extra)
+		if err != nil || !got.Meta.Filtered || !got.Meta.Incomplete {
+			t.Fatalf("%s lost scope: %+v %v", tc.kind, got.Meta, err)
+		}
+	}
+}
