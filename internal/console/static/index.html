@@ -28,7 +28,14 @@
         <small
           ><a href="/guide/" target="_blank" rel="noopener noreferrer"
             >Help guide ↗</a
-          ></small
+          ><button
+            id="aboutButton"
+            data-icon="information"
+            aria-haspopup="dialog"
+            aria-controls="aboutDialog"
+          >
+            About
+          </button></small
         >
       </div>
       <nav aria-label="Workspace">
@@ -195,6 +202,107 @@
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
+    <dialog id="aboutDialog" aria-labelledby="aboutTitle">
+      <div class="wizardHead">
+        <strong id="aboutTitle">About Secret Compare</strong
+        ><button id="closeAbout" aria-label="Close About" autofocus>✕</button>
+      </div>
+      <div class="aboutBody">
+        <p id="buildInfo" role="status"></p>
+        <p>
+          Find shared secrets across AWS and Azure, assess the blast radius and
+          plan remediation.
+        </p>
+        <h3>Project and support</h3>
+        <div class="aboutLinks">
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub repository ↗</a
+          >
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare/wiki"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Documentation and wiki ↗</a
+          >
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare/issues/new/choose"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Report an issue ↗</a
+          >
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Release notes ↗</a
+          >
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare/blob/main/CONTRIBUTING.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Contributor guidelines ↗</a
+          >
+          <a
+            href="https://github.com/AnthonyTurco/secretcompare/security/policy"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Security policy ↗</a
+          >
+        </div>
+        <h3>Licensing</h3>
+        <p>
+          © 2026 Anthony Turco. Secret Compare is source-available. Choose
+          either licence for the project code.
+        </p>
+        <div class="aboutTerms">
+          <a
+            href="/LICENSES/PolyForm-Internal-Use-1.0.0.txt"
+            target="_blank"
+            rel="noopener noreferrer"
+            >PolyForm Internal Use License 1.0.0</a
+          >
+          <a
+            href="/LICENSES/PolyForm-Noncommercial-1.0.0.txt"
+            target="_blank"
+            rel="noopener noreferrer"
+            >PolyForm Noncommercial License 1.0.0</a
+          >
+        </div>
+        <details>
+          <summary>Third-party acknowledgements</summary>
+          <p>
+            IBM Carbon icons, adapted for this console ·
+            <a
+              href="/carbon-LICENSE.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Apache License 2.0</a
+            >
+          </p>
+          <p>
+            IBM Plex Sans ·
+            <a
+              href="/fonts/LICENSE.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              >SIL Open Font License 1.1</a
+            >
+          </p>
+        </details>
+        <div class="aboutPrivacy">
+          <strong>Privacy</strong>
+          <p>
+            Secret Compare processes scans locally and sends no telemetry.
+            Reports omit secret values but can include sensitive names and
+            account IDs. Keep reports and private console links out of public
+            issues.
+          </p>
+        </div>
+      </div>
+    </dialog>
     <dialog id="viewDialog" aria-labelledby="viewsTitle">
       <div class="wizardHead">
         <strong id="viewsTitle">Saved views</strong

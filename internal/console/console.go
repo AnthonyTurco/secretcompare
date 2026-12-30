@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anthonyturco/secretcompare"
 	"github.com/anthonyturco/secretcompare/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -97,12 +98,22 @@ func handler(host, key string, run func(context.Context, []byte, []string, updat
 			http.Error(w, "invalid host", 403)
 			return
 		}
-		if r.URL.Path != "/api/report" && r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
+		switch r.URL.Path {
+		case "/LICENSE", "/LICENSES/PolyForm-Internal-Use-1.0.0.txt", "/LICENSES/PolyForm-Noncommercial-1.0.0.txt":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			http.ServeFileFS(w, r, secretcompare.Licenses, r.URL.Path[1:])
+			return
+		}
+		if r.URL.Path != "/api/about" && r.URL.Path != "/api/report" && r.URL.Path != "/api/scan" && r.URL.Path != "/api/config" && r.URL.Path != "/api/discover" {
 			files.ServeHTTP(w, r)
 			return
 		}
 		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+host || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Session")), []byte(key)) != 1 {
 			http.Error(w, "Open the original console link printed by the CLI.", 403)
+			return
+		}
+		if r.URL.Path == "/api/about" {
+			about(w)
 			return
 		}
 		if r.URL.Path == "/api/report" {

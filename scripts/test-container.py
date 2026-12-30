@@ -31,6 +31,14 @@ try:
     with urllib.request.urlopen(host + "/guide/", timeout=10) as response:
         if b"Scan guide" not in response.read():
             raise SystemExit("Missing guide")
+    request = urllib.request.Request(host + "/api/about", b"", {"Origin": host, "X-Session": token.group(1)})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        build = json.load(response)
+    revision = subprocess.check_output(
+        ["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container], text=True
+    ).strip()
+    if build["version"] != version or not re.fullmatch("[0-9a-f]{40}", revision) or build["commit"] != revision:
+        raise SystemExit("About details differ from the running image")
     body = json.dumps({"config":{"accounts":[{"account_id":"111122223333"}]},"allRegions":True}).encode()
     request = urllib.request.Request(host + "/api/config", body, {"Origin":host,"Content-Type":"application/json"})
     try:
@@ -54,6 +62,6 @@ try:
             or len(result["findings"]) != 1 or len(result["findings"][0]["members"]) != 2
             or result["meta"]["csv_single_secret_groups"] != 1):
         raise SystemExit("Legacy CSV import produced incorrect groups or coverage")
-    print("CLI, guide, session, configuration and legacy CSV checks passed for", arch)
+    print("CLI, About, guide, session, configuration and legacy CSV checks passed for", arch)
 finally:
     subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)

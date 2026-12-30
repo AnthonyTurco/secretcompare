@@ -112,3 +112,29 @@ func TestRejectInvalidOrganizationBeforeExport(t *testing.T) {
 		}
 	}
 }
+
+func TestAboutRequiresSession(t *testing.T) {
+	const host = "127.0.0.1:4321"
+	h := handler(host, "session", nil)
+	for _, tc := range []struct {
+		method, key string
+		want        int
+	}{
+		{"GET", "session", 403}, {"POST", "", 403}, {"POST", "session", 200},
+	} {
+		req := httptest.NewRequest(tc.method, "http://"+host+"/api/about", nil)
+		req.Header.Set("Origin", "http://"+host)
+		req.Header.Set("X-Session", tc.key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Fatalf("unexpected status %d", w.Code)
+		}
+		if w.Code == 200 {
+			var data map[string]any
+			if json.Unmarshal(w.Body.Bytes(), &data) != nil || len(data) != 3 || data["version"] == nil || data["commit"] == nil || data["modified"] == nil {
+				t.Fatalf("unexpected About payload %s", w.Body)
+			}
+		}
+	}
+}
