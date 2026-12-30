@@ -132,7 +132,7 @@ func WriteWorkbook(w io.Writer, d Document) error {
 	if err = f.SetSheetName("Sheet1", "Summary"); err != nil {
 		return err
 	}
-	style, err := f.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true, Color: "FFFFFF"}, Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"0F263F"}}, Alignment: &excelize.Alignment{Vertical: "center"}})
+	style, err := headerStyle(f)
 	if err != nil {
 		return err
 	}
@@ -395,4 +395,8 @@ func matchingRow(want []any, got []string) bool {
 		}
 	}
 	return true
+}
+
+func headerStyle(f *excelize.File) (int, error) {
+	return f.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true, Color: "FFFFFF"}, Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"0F263F"}}, Alignment: &excelize.Alignment{Vertical: "center"}})
 }

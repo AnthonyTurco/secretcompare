@@ -26,6 +26,21 @@ func exchange(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q := r.URL.Query()
+	if q.Get("from") == "rows" {
+		var buf bytes.Buffer
+		to := q.Get("to")
+		if n != len(raw) || report.WriteRows(&buf, to, raw) != nil {
+			http.Error(w, "Cannot save these rows. Reduce the selection or use JSON.", 422)
+			return
+		}
+		if to == "xlsx" {
+			w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		} else {
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		}
+		w.Write(buf.Bytes())
+		return
+	}
 	d, err := report.Import(q.Get("from"), raw[:n], raw[n:])
 	if err != nil {
 		http.Error(w, err.Error(), 400)

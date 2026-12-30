@@ -361,3 +361,35 @@ button.branch {
     min-width: 520px;
   }
 }
+#closeFiltered {
+  margin-left: auto;
+  color: white;
+  background: transparent;
+  border: none;
+}
+#detailScope {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  background: #f4f4f4;
+  border: 0;
+  border-bottom: 1px solid #8d8d8d;
+  padding: 8px;
+}
+#filteredDialog .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#filteredDialog p {
+  overflow-wrap: anywhere;
+}
+#filteredError {
+  color: #a2191f;
+}
+#saveFiltered {
+  background: #0f62fe;
+  color: white;
+}
+#saveFiltered:hover {
+  background: #0043ce;
+}

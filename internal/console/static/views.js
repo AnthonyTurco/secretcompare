@@ -125,11 +125,12 @@ function renderFilters() {
         );
       })
       .join("") +
-    "<p>Match one location, then show its entire reuse group. Use Ctrl or ⌘ to select several accounts or regions. Environment is inferred from names. Age uses the last change at scan time, or today if scan time is unavailable.</p>";
+    "<p>Only matching locations are shown. Priority, scope and minimum sizes use the original group. Use Ctrl or ⌘ to select several accounts or regions. Environment is inferred from names. Age uses the last change at scan time, or today if scan time is unavailable.</p>";
 }
 function refreshView(next = tab) {
   resetNetwork();
-  scoped = Reporting.select(reportWithEdits(), filters);
+  detailFocus = null;
+  scoped = Reporting.project(reportWithEdits(), filters);
   groups = scoped.findings;
   page = 0;
   $("chips").hidden = !isFiltered() && !viewName;
@@ -151,7 +152,7 @@ function refreshView(next = tab) {
     groups.length +
     " of " +
     allGroups.length +
-    " groups · Full group membership</small>";
+    " groups · Matching locations only</small>";
   $("clearAll").onclick = clearFilters;
   renderMetrics();
   switchTab(next);
@@ -303,7 +304,9 @@ function reportHead() {
   return (
     '<p class="scopeLine">' +
     esc(viewCaption()) +
-    (isFiltered() ? " · Full groups including related locations" : "") +
+    (isFiltered()
+      ? " · Matching locations only. Scope and priority use the original group."
+      : "") +
     " · " +
     plural(groups.length, "group") +
     " · " +
@@ -433,15 +436,26 @@ for (const mode of ["executive", "operational"])
     renderReports();
   };
 $("printReport").onclick = () => window.print();
+function comparisonRows() {
+  const diff = Reporting.compare(scoped, Reporting.project(baseline, filters));
+  return {
+    diff,
+    patterns: [
+      [diff.added, "New", doc],
+      [diff.absent, "Absent", baseline],
+      [diff.same, "Recurring", doc],
+    ],
+  };
+}
 function renderHistory() {
+  $("saveFiltered").disabled = !baseline;
   const target = $("comparison");
   if (!baseline) {
     target.innerHTML =
       "<h3>Choose a baseline</h3><p>Load an earlier Secret Compare JSON, Excel or CSV report. For CSV, select its coverage file too if available. Your current scan stays open.</p>";
     return;
   }
-  const prior = Reporting.select(baseline, filters);
-  const diff = Reporting.compare(scoped, prior);
+  const { diff, patterns } = comparisonRows();
   target.innerHTML =
     '<button id="forget" class="link">Remove baseline</button><h3>' +
     esc(baseline.meta.run_id) +
@@ -459,11 +473,7 @@ function renderHistory() {
     ) +
     table(
       ["Pattern", "Run", "Group", "Scope", "Locations"],
-      [
-        [diff.added, "New", doc],
-        [diff.absent, "Absent", baseline],
-        [diff.same, "Recurring", doc],
-      ].flatMap(([rows, state, r]) =>
+      patterns.flatMap(([rows, state, r]) =>
         rows.map((f) => [
           state,
           r.meta.run_id,

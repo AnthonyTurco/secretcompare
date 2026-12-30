@@ -220,3 +220,32 @@ func TestFilteredSubsetExchange(t *testing.T) {
 		}
 	}
 }
+
+func TestFilteredRows(t *testing.T) {
+	data := []byte(`{"columns":["Account","Secret"],"rows":[["001","=1+1"]]}`)
+	var b bytes.Buffer
+	if err := WriteRows(&b, "csv", data); err != nil || b.String() != "Account,Secret\n001,'=1+1\n" {
+		t.Fatal(b.String(), err)
+	}
+	b.Reset()
+	if err := WriteRows(&b, "xlsx", data); err != nil {
+		t.Fatal(err)
+	}
+	f, err := excelize.OpenReader(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if len(f.GetSheetList()) != 1 {
+		t.Fatal("unexpected snapshot")
+	}
+	if v, _ := f.GetCellValue("Filtered rows", "A2"); v != "001" {
+		t.Fatal(v)
+	}
+	if v, _ := f.GetCellFormula("Filtered rows", "B2"); v != "" {
+		t.Fatal("formula")
+	}
+	if WriteRows(&b, "csv", []byte(`{"columns":["a"],"rows":[["1","2"]]}`)) == nil {
+		t.Fatal("mismatched columns")
+	}
+}

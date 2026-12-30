@@ -11,6 +11,7 @@
     <script src="/network.js" defer></script>
     <script src="/views.js" defer></script>
     <script src="/exchange.js" defer></script>
+    <script src="/filtered.js" defer></script>
     <script src="/wizard.js" defer></script>
   </head>
   <body>
@@ -95,6 +96,9 @@
             aria-controls="facets"
           >
             Filters
+          </button>
+          <button id="saveFiltered" data-icon="download">
+            Save filtered report
           </button>
           <button id="savedViews" data-icon="saved">Saved views</button>
         </div>
@@ -202,6 +206,30 @@
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
+    <dialog id="filteredDialog" aria-labelledby="filteredTitle">
+      <div class="wizardHead">
+        <strong id="filteredTitle">Save filtered report</strong
+        ><button id="closeFiltered" aria-label="Close filtered report">
+          ✕
+        </button>
+      </div>
+      <div class="formbody">
+        <label>Rows to include<select id="detailScope"></select></label>
+        <p id="filteredSummary" role="status"></p>
+        <p>
+          These files contain matching rows only. Priority and scope describe
+          the original groups. Use Export report for a re-importable backup with
+          full group membership.
+        </p>
+        <div class="row">
+          <button class="solid" id="filteredXLSX">Excel</button
+          ><button class="outline" id="filteredCSV">CSV</button
+          ><button class="outline" id="filteredJSON">JSON</button
+          ><button class="outline" id="filteredHTML">Printable HTML</button>
+        </div>
+        <p id="filteredError" role="alert"></p>
+      </div>
+    </dialog>
     <dialog id="aboutDialog" aria-labelledby="aboutTitle">
       <div class="wizardHead">
         <strong id="aboutTitle">About Secret Compare</strong
