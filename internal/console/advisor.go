@@ -184,7 +184,14 @@ func answer(ctx context.Context, provider inferenceProvider, model, question str
 	advice := adviceIntent.MatchString(strings.TrimSpace(question))
 	if advice {
 		system = "Advise a security reviewer about secret reuse in under 90 words, plain text. Use the provided facts only. The selected group can be filtered. P1 spans accounts, P2 spans vaults in one account, P3 is within one vault. Environment is inferred. Do not invent identities, permissions, ownership, access or compromise. For owner questions recommend confirming ownership in the service catalogue. Never request secrets, give commands or claim to take action."
-		prompt = map[string]any{"question": question, "facts": facts}
+		// A selected group and the entire scan have different denominators.
+		// Do not let report-wide counts become evidence about one value.
+		if facts.Selected != nil {
+			prompt = map[string]any{"question": question, "one_reuse_group": facts.Selected, "limited_scope": facts.Limited}
+			system += " Discuss exactly one group. Priority is a rating. Treat environment labels as hints."
+		} else {
+			prompt = map[string]any{"question": question, "report_totals": facts}
+		}
 		schema = map[string]any{"type": "object", "properties": map[string]any{"guidance": map[string]string{"type": "string"}}, "required": []string{"guidance"}, "additionalProperties": false}
 	}
 	content, _ := json.Marshal(prompt)

@@ -27,7 +27,11 @@ func TestAdvisorBoundary(t *testing.T) {
 		case "/api/chat":
 			chat.Add(1)
 			body, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(body), "Azure P1") || strings.Contains(string(body), "sensitive-data") {
+			if strings.Contains(string(body), "Why prioritise") {
+				if strings.Contains(string(body), "open_p1") || strings.Contains(string(body), "matching_locations") || !strings.Contains(string(body), "one_reuse_group") {
+					t.Error("mixed report and group evidence")
+				}
+			} else if !strings.Contains(string(body), "Azure P1") || strings.Contains(string(body), "sensitive-data") {
 				t.Error("unexpected prompt")
 			}
 			answer := map[string]any{"guidance": "Review", "conditions": []string{"provider=Azure", "risk=P1"}}
@@ -73,6 +77,9 @@ func TestAdvisorBoundary(t *testing.T) {
 	}
 	if call(query).Code != 502 || call(query).Code != 502 {
 		t.Error("unvalidated model filters")
+	}
+	if w := call(`{"model":"local:1","question":"Why prioritise this group?","facts":{"open_p1":3,"matching_locations":23,"selected":{"priority":1,"locations":7}}}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"filters":{}`) {
+		t.Fatal(w.Body.String())
 	}
 }
 
