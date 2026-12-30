@@ -74,8 +74,7 @@ Select a group label to inspect its secrets. Both views share filters and
 selection. Blast radius measures observed reuse. The scanner cannot
 identify actual consuming applications. Review **Coverage** for failed reads.
 In **Remediation**, enter owners and dates, then download the self-contained
-HTML plan or print to PDF. Plans cover the entire loaded report regardless
-of search. Use **Export report** to keep owners, dates, statuses and comments before replacing the report or reloading.
+HTML plan or print to PDF. Plans follow active filters. Clear them to include all groups. Use **Export report** to keep owners, dates, statuses and comments before replacing the report or reloading.
 
 Browser downloads follow browser permissions. Keep exports private. YAML may
 contain external IDs and imported reports may contain sensitive JSON key paths.
@@ -163,7 +162,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.2.3
+image=ghcr.io/anthonyturco/secretcompare:0.3.0
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```
@@ -366,10 +365,20 @@ a clean result.
 `--format table` (default), `json`, `csv`, or Excel (`xlsx`). `--out FILE` writes to a file created
 `0600` instead of stdout.
 
+### Filter findings and compare scans
+
+Select an account in **Blast radius** or a numbered **Account matrix** cell to inspect its affected locations. Use **Filters** to combine clouds, accounts, regions, coverage, priority, verification, minimum group size, owner, status and deadlines. One location must satisfy all location criteria. Every matching group includes **all** its locations, even in exports. Scanned counts cover the included vaults. Filters are unsuitable for restricting access to inventory.
+
+- Environment is a hint from secret name tokens such as `prod`, `staging` and `dev`. Ambiguous names remain Unknown. Age measures days since the last recorded change at scan completion, falling back to today for undated scans. It cannot establish credential rotation.
+- **Saved views** keeps named filters in memory until reload. Download a view and reopen it to reuse filters. View files can contain sensitive searches and identifiers.
+- **Reports** offers an executive summary and an operational plan. Select a priority bar to inspect matches. Choose **Print / Save PDF** for a copy.
+- **Compare scans** loads a baseline without replacing current edits. Both reports use the same filters. Matching uses sets of account, vault and secret names, ignoring field paths, labels and digests. Changed membership appears as an absent pattern and a new one. Check coverage, settings and credentials separately before concluding a rotation succeeded.
+
+[View the sample executive report](internal/console/static/guide/reporting.png)
+
 ### Import and export reports
 
-In the GUI, choose **Export report** or **Save report**. Exports include all
-groups regardless of dashboard filters. Choose **Import report** to preview
+In the GUI, choose **Export report** or **Save report**. With filters active, choose the current view or the entire loaded report. Subsets carry a filtered marker and incomplete coverage on re-import. Clear filters before saving a full backup. Choose **Import report** to preview
 counts and coverage before replacing the current report. Use full Secret Compare
 reports without `--only`. Generic spreadsheets and legacy `.xls` files are unsupported.
 

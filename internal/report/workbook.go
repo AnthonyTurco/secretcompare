@@ -39,6 +39,9 @@ func workbookSheets(d Document) ([]sheet, error) {
 		coverage = "Unknown"
 		scanned = "Unknown"
 	}
+	if d.Meta.Filtered {
+		coverage = "Filtered subset"
+	}
 	summary := sheet{"Summary", []float64{28, 86}, [][]any{
 		{"Secret Compare", "Secret reuse assessment"},
 		{"Run", d.Meta.RunID}, {"Coverage", coverage}, {"Secrets scanned", scanned}, {"Reuse groups", len(d.Findings)}, {"Vaults in report", len(d.Coverage)},

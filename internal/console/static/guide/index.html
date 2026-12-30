@@ -140,7 +140,7 @@
       ><a href="#discovery">Discovery</a><a href="#scope">Scope</a
       ><a href="#comparison">Comparison</a><a href="#review">Profiles</a
       ><a href="#execution">Progress</a><a href="#results">Results</a
-      ><a href="#reports">Reports</a>
+      ><a href="#analysis">Analysis</a><a href="#reports">Exchange</a>
     </nav>
     <main>
       <section id="providers">
@@ -390,13 +390,13 @@
         <p>
           <strong>Account matrix.</strong> Compare groups by account and
           subscription. Filter by scope or search for a name. Select a group
-          label to inspect the matching locations.
+          label for the whole group or a numbered cell for one account.
         </p>
         <p>
           <strong>Remediation.</strong> Assign owners and due dates. Download
-          the HTML plan or print to PDF before leaving the page. The plan covers
-          the entire report, even if the dashboard is filtered. Choose Export
-          report to save your tracking work.
+          the HTML plan or print to PDF before leaving the page. The plan
+          follows the active filters. Clear them for the full plan. Choose
+          Export report to save your tracking work.
         </p>
         <aside>
           Coordinate replacement credentials with each owner, update consumers,
@@ -404,12 +404,47 @@
           plans because they identify sensitive names and locations.
         </aside>
       </section>
+      <section id="analysis">
+        <header>Secret Compare <span>REFERENCE &nbsp; ANALYSIS</span></header>
+        <h1>Review risk and compare scans</h1>
+        <p>
+          Open <strong>Filters</strong>. Choose Azure and P1 to find groups
+          spanning accounts that include an Azure secret. Select
+          <strong>Saved views</strong> to name this review. Download the view
+          file to reuse it after reloading. Keep account IDs and searches
+          private.
+        </p>
+        <img
+          src="reporting.png"
+          alt="Executive summary showing two cross-cloud P1 groups in the Azure exposure view"
+        />
+        <p>
+          One location must match all location filters. Results retain the
+          entire group. Environment comes from name tokens such as prod and dev.
+          Age uses the last change at scan time, or today when the scan date is
+          missing.
+        </p>
+        <p>
+          In <strong>Reports</strong>, select a priority bar to see the groups.
+          Switch to <strong>Operational report</strong> for assignments and
+          rotation steps. Choose <strong>Print / Save PDF</strong> for either
+          report.
+        </p>
+        <aside>
+          <strong>Compare scans</strong> loads an earlier report alongside the
+          current one. Both use the active filters. A change in group membership
+          appears as an absent pattern and a new one. Compare coverage and
+          settings before investigating changes. Matching locations cannot
+          establish that the value stayed the same or prove rotation.
+        </aside>
+      </section>
       <section id="reports">
         <header>Secret Compare <span>REFERENCE &nbsp; REPORTS</span></header>
         <h1>Move a report between teams</h1>
         <p>
-          Choose <strong>Export report</strong> to save all groups and
-          assignments, including those outside the current dashboard filter.
+          Choose <strong>Export report</strong> to save the current view or the
+          entire loaded report. Filtered files keep every location in matching
+          groups.
         </p>
         <img
           src="exchange.png"

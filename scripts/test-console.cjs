@@ -60,14 +60,17 @@ const { chromium } = require("playwright-core"),
     });
     p.setDefaultTimeout(7000);
     const errors = [];
-    p.on("pageerror", (e) => errors.push(e.message));
+    p.on(
+      "pageerror",
+      (e) => errors.push(e.message) && console.error(e.message),
+    );
     await p.goto(url);
     await p.waitForSelector(".group");
     await p.evaluate(() => document.fonts.ready);
     for (const id of ["radius", "matrix", "radius"]) {
       await p.click("#" + id);
       const active = await p.evaluate(() =>
-        [...document.querySelectorAll(".views button")]
+        [...document.querySelectorAll("#overview .views button")]
           .filter(
             (b) => getComputedStyle(b).borderBottomColor !== "rgba(0, 0, 0, 0)",
           )
@@ -102,7 +105,7 @@ const { chromium } = require("playwright-core"),
     assert(
       await guide.evaluate(
         () =>
-          document.images.length === 9 &&
+          document.images.length === 10 &&
           [...document.images].every((i) => i.naturalWidth > 0),
       ),
     );
@@ -132,7 +135,115 @@ const { chromium } = require("playwright-core"),
     };
     await click("save");
     const sample = JSON.parse(await download("json", tmp + "/example.json"));
+
+    await click("matrix");
+    await p.click("button.heat");
+    assert.equal(await p.locator("#locations tbody tr").count(), 3);
+    await click("allLocations");
+    assert.equal(await p.locator("#locations tbody tr").count(), 7);
+    await click("radius");
+    await p.locator("#diagram g[data-account]").first().press("Enter");
+    await click("allLocations");
+    await click("toggleFilters");
+    await p.selectOption("#facet-risk", "P1");
+    await p.selectOption("#facet-provider", "Azure");
+    assert.equal(await p.locator(".group").count(), 2);
+    await p.selectOption("#facet-environment", "Production");
+    assert.equal(await p.locator(".group").count(), 0);
+    await p.selectOption("#facet-environment", "");
+    await click("toggleFilters");
+    await click("savedViews");
+    await p.fill("#viewName", "Azure exposure");
+    await click("saveView");
+    await p
+      .locator("#viewList button")
+      .nth(1)
+      .evaluate((b) => (b.id = "getView"));
+    await download("getView", tmp + "/test.view.json");
+    await p.locator("#viewList button").last().click();
+    await click("closeViews");
+    await click("clearAll");
+    await click("savedViews");
+    await p.setInputFiles("#viewFile", tmp + "/test.view.json");
+    await p.waitForSelector("#viewDialog", { state: "hidden" });
+    await p.click('[data-tab="reports"]');
+    assert.match(await p.innerText("#reportBody"), /Azure exposure/);
+    assert.equal(await p.locator("#reportBody tbody tr").count(), 2);
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      await p.mouse.move(0, 0);
+      await p.screenshot({
+        path: "internal/console/static/guide/reporting.png",
+        clip: { x: 0, y: 0, width: 1380, height: 1070 },
+      });
+      await p.pdf({
+        path: "/private/tmp/sc-reports.hiQnDc/executive.pdf",
+        format: "A4",
+        printBackground: true,
+      });
+    }
+    await click("operational");
+    assert.equal(await p.locator("#reportBody .work").count(), 2);
+    await click("formats");
+    await p.selectOption("#exportScope", "all");
+    assert.match(await p.innerText("#reportSummary"), /7 groups/);
+    await p.selectOption("#exportScope", "view");
+    const subset = JSON.parse(await download("json", tmp + "/subset.json"));
+    assert(subset.meta.filtered && subset.meta.incomplete);
+    assert.equal(subset.findings.length, 2);
+    assert.equal(subset.findings[0].members.length, 7);
+    await click("formats");
+    await download("xlsx", tmp + "/subset.xlsx");
+    await click("formats");
+    await download("csv", tmp + "/subset.csv");
+    await download("sidecar", tmp + "/subset.csv.coverage.json");
+    await click("closeExchange");
+    for (const paths of [
+      ["subset.json"],
+      ["subset.xlsx"],
+      ["subset.csv"],
+      ["subset.csv", "subset.csv.coverage.json"],
+    ]) {
+      await p.setInputFiles(
+        "#file",
+        paths.map((path) => tmp + "/" + path),
+      );
+      await p.waitForSelector("#exchange");
+      assert.match(await p.innerText("#reportSummary"), /Filtered subset/);
+      await click("closeExchange");
+    }
+    await p.click('[data-tab="history"]');
+    await p.setInputFiles("#baselineFile", tmp + "/example.json");
+    await p.waitForSelector("#forget");
+    assert.deepStrictEqual(
+      await p
+        .locator("#comparison table")
+        .first()
+        .locator("td")
+        .allTextContents(),
+      ["0", "2", "0"],
+    );
+    await click("clearAll");
+    assert.deepStrictEqual(
+      await p
+        .locator("#comparison table")
+        .first()
+        .locator("td")
+        .allTextContents(),
+      ["0", "7", "0"],
+    );
+    await click("forget");
     await p.click('[data-tab="plan"]');
+    await click("toggleFilters");
+    await p.selectOption("#facet-state", "Open");
+    await p.selectOption('[data-name="status"][data-i="1"]', "Blocked");
+    assert.equal(await p.locator("#planbody .work").count(), 6);
+    await click("clearAll");
+    await click("toggleFilters");
+    assert.equal(
+      await p.inputValue('[data-name="status"][data-i="1"]'),
+      "Blocked",
+    );
+    await p.selectOption('[data-name="status"][data-i="1"]', "Open");
     await p.fill('[data-name="owner"][data-i="0"]', "Platform");
     await p.fill('[data-name="due"][data-i="0"]', "2028-03-02");
     await p.selectOption('[data-name="status"][data-i="0"]', "In progress");

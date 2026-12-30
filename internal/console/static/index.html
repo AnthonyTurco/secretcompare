@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Secret Compare · Local console</title>
     <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/views.css" />
+    <script src="/reporting.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/views.js" defer></script>
     <script src="/exchange.js" defer></script>
     <script src="/wizard.js" defer></script>
   </head>
@@ -32,6 +35,8 @@
         <button data-tab="overview" data-icon="dashboard">Overview</button>
         <button data-tab="coverage" data-icon="cloud">Coverage</button>
         <button data-tab="plan" data-icon="tasks">Remediation</button>
+        <button data-tab="reports" data-icon="brief">Reports</button>
+        <button data-tab="history" data-icon="trend">Compare scans</button>
         <span>Scans</span>
         <button id="configure" data-icon="scan">Scan configuration</button>
         <button id="import" data-icon="upload">Import report</button>
@@ -59,6 +64,35 @@
         </div>
       </div>
       <div id="incomplete" hidden></div>
+      <section id="reportTools" aria-label="Report filters">
+        <div class="bar">
+          <input
+            type="search"
+            id="query"
+            aria-label="Search findings"
+            placeholder="Search groups, secrets, accounts or vaults"
+          />
+          <select id="filter" aria-label="Scope">
+            <option value="">All scopes</option>
+            <option>Cross-cloud</option>
+            <option>Cross-account</option>
+            <option>Cross-region</option>
+            <option>Cross-vault</option>
+            <option>Same vault</option>
+          </select>
+          <button
+            id="toggleFilters"
+            data-icon="funnel"
+            aria-expanded="false"
+            aria-controls="facets"
+          >
+            Filters
+          </button>
+          <button id="savedViews" data-icon="saved">Saved views</button>
+        </div>
+        <div id="facets" hidden></div>
+        <div id="chips" hidden></div>
+      </section>
       <section id="stats"></section>
       <section id="overview">
         <div class="views" role="group" aria-label="Overview display">
@@ -70,21 +104,6 @@
             <div class="panelhead">
               <h2 id="groupTitle">Reuse groups</h2>
               <span id="count"></span>
-            </div>
-            <div class="tools">
-              <input
-                id="query"
-                type="search"
-                aria-label="Find groups"
-                placeholder="Search groups"
-              /><select aria-label="Filter scope" id="filter">
-                <option value="">All scopes</option>
-                <option>Cross-cloud</option>
-                <option>Cross-account</option>
-                <option>Cross-region</option>
-                <option>Cross-vault</option>
-                <option>Same vault</option>
-              </select>
             </div>
             <div id="groups"></div>
             <div id="exposure" hidden></div>
@@ -130,10 +149,68 @@
           <div id="planbody"></div>
         </article>
       </section>
+      <section id="reports" hidden>
+        <article>
+          <div class="panelhead">
+            <h2>Report centre</h2>
+            <button class="link" id="printReport">Print / Save PDF</button>
+          </div>
+          <div class="views">
+            <button id="executive" aria-pressed="true">Executive summary</button
+            ><button id="operational" aria-pressed="false">
+              Operational report
+            </button>
+          </div>
+          <div id="reportBody"></div>
+        </article>
+      </section>
+      <section id="history" hidden>
+        <article>
+          <div class="panelhead">
+            <h2>Compare reuse patterns</h2>
+            <button id="compareFile" class="outline" data-icon="upload">
+              Load earlier report
+            </button>
+            <input
+              id="baselineFile"
+              type="file"
+              accept=".json,.csv,.xlsx"
+              multiple
+              hidden
+            />
+          </div>
+          <div id="comparison"></div>
+        </article>
+      </section>
       <footer>
         <span>Secret Compare · Local console</span><span id="foot"></span>
       </footer>
     </main>
+    <dialog id="viewDialog" aria-labelledby="viewsTitle">
+      <div class="wizardHead">
+        <strong id="viewsTitle">Saved views</strong
+        ><button id="closeViews" aria-label="Close saved views">✕</button>
+      </div>
+      <div class="formbody">
+        <p>
+          Save filters for this session or download a reusable view. Files may
+          contain account IDs and search terms. Keep them private.
+        </p>
+        <label
+          >View name<input
+            id="viewName"
+            maxlength="72"
+            placeholder="Production review"
+        /></label>
+        <div class="row">
+          <button id="saveView" class="solid">Save view</button
+          ><button id="loadView" class="outline">Open view file</button
+          ><input id="viewFile" type="file" hidden accept=".json" />
+        </div>
+        <p role="alert" id="viewError"></p>
+        <div id="viewList"></div>
+      </div>
+    </dialog>
     <dialog id="exchange" aria-labelledby="exchangeTitle">
       <div class="wizardHead">
         <strong id="exchangeTitle">Export report</strong>
@@ -148,6 +225,14 @@
       <div class="formbody">
         <p id="reportSummary"></p>
         <div id="reportOptions">
+          <label id="exportChoice"
+            >Export scope<select id="exportScope">
+              <option value="view">
+                Filtered groups with all their locations
+              </option>
+              <option value="all">Entire loaded report</option>
+            </select></label
+          >
           <button id="xlsx" data-icon="tasks">Excel workbook (.xlsx)</button>
           <p>
             Six worksheets with editable remediation assignments, dates,
@@ -159,8 +244,8 @@
             <button id="sidecar" class="link">download coverage (.json)</button>
             and select both files together on import.
           </p>
-          <button id="json" data-icon="download">Full JSON report</button>
-          <p>Complete scan data and remediation tracking in one file.</p>
+          <button id="json" data-icon="download">JSON report</button>
+          <p>Scan data and remediation tracking for the selected scope.</p>
         </div>
         <p id="replaceHint" hidden>
           Import replaces the current report and unsaved remediation edits.
