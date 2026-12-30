@@ -67,6 +67,58 @@ const { chromium } = require("playwright-core"),
     await p.goto(url);
     await p.waitForSelector(".group");
     await p.evaluate(() => document.fonts.ready);
+    await p.click("#aboutButton");
+    await p.waitForFunction(() =>
+      document.querySelector("#buildInfo").textContent.startsWith("Version "),
+    );
+    const version = cp
+      .execFileSync("./secretcompare", ["--version"], { encoding: "utf8" })
+      .trim()
+      .split(" ")[1];
+    assert(
+      (await p.innerText("#buildInfo")).startsWith(
+        "Version " + version + " · Commit ",
+      ),
+    );
+    await p.click("#aboutDialog summary");
+    const links = await p
+      .locator("#aboutDialog a")
+      .evaluateAll((els) =>
+        els.map((a) => [a.getAttribute("href"), a.rel, a.target]),
+      );
+    assert.equal(links.length, 10);
+    for (const [path, rel, target] of links) {
+      assert.equal(rel, "noopener noreferrer");
+      assert.equal(target, "_blank");
+      if (path.startsWith("/")) {
+        const res = await p.request.get(new URL(path, url).href);
+        assert.equal(res.status(), 200);
+        assert((await res.text()).length > 1000);
+      } else
+        assert(
+          path.startsWith("https://github.com/AnthonyTurco/secretcompare"),
+        );
+    }
+    if (process.env.ABOUT_SCREENSHOT) {
+      await p.mouse.move(0, 0);
+      await p
+        .locator("#aboutDialog")
+        .screenshot({ path: process.env.ABOUT_SCREENSHOT });
+    }
+    await p.keyboard.press("Escape");
+    assert(await p.isHidden("#aboutDialog"));
+    await p.setViewportSize({ width: 320, height: 610 });
+    await p.click("#aboutButton");
+    assert(
+      await p.evaluate(
+        () =>
+          document.querySelector("#aboutDialog").scrollWidth <=
+            document.querySelector("#aboutDialog").clientWidth &&
+          document.querySelector(".brand").scrollWidth <= 320,
+      ),
+    );
+    await p.click("#closeAbout");
+    await p.setViewportSize({ width: 1380, height: 1290 });
     for (const id of ["radius", "matrix", "network", "radius"]) {
       await p.click("#" + id);
       const active = await p.evaluate(() =>

@@ -1182,3 +1182,108 @@ input[type="checkbox"] {
 .work .row {
   margin-bottom: 12px;
 }
+
+.brand small,
+#aboutButton {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+#aboutButton,
+#closeAbout {
+  border: 0;
+  color: white;
+  background: transparent;
+}
+#aboutButton {
+  font: inherit;
+  gap: 6px;
+  padding: 10px 0;
+}
+#aboutButton:hover {
+  text-decoration: underline;
+}
+#closeAbout {
+  margin-left: auto;
+}
+#aboutDialog .wizardHead {
+  position: sticky;
+  top: 0;
+}
+.aboutBody {
+  padding: 20px 26px 24px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.aboutBody p {
+  margin: 6px 0;
+}
+#buildInfo {
+  color: #0043ce;
+  font-weight: 600;
+  margin: 0;
+}
+.aboutBody h3 {
+  font-size: 16px;
+  margin: 18px 0 6px;
+  border-top: 1px solid #e0e0e0;
+  padding-top: 14px;
+}
+.aboutLinks,
+.aboutTerms {
+  display: grid;
+  gap: 6px 16px;
+}
+.aboutLinks {
+  grid-template-columns: 1fr 1fr;
+}
+.aboutBody a,
+.aboutBody summary {
+  color: #0043ce;
+  cursor: pointer;
+}
+.aboutBody a {
+  text-decoration: none;
+}
+.aboutBody a:hover,
+.aboutBody summary:hover {
+  text-decoration: underline;
+}
+.aboutBody details {
+  margin-top: 12px;
+}
+.aboutPrivacy {
+  background: #edf5ff;
+  border-left: 3px solid #0f62fe;
+  padding: 12px 16px;
+  margin-top: 16px;
+}
+.aboutPrivacy p {
+  margin-bottom: 0;
+}
+@media (max-width: 540px) {
+  .aboutLinks {
+    grid-template-columns: 1fr;
+  }
+  .aboutBody {
+    padding: 16px;
+  }
+  .brand small {
+    gap: 8px;
+  }
+  .brand {
+    gap: 6px;
+  }
+}
+@media (max-width: 365px) {
+  .brand {
+    font-size: 14px;
+    padding: 0 8px;
+  }
+  .brand small {
+    gap: 6px;
+  }
+  #aboutButton {
+    gap: 3px;
+  }
+}

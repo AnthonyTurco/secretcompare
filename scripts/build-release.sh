@@ -3,8 +3,10 @@ set -euo pipefail
 version=${1:?supply a v-prefixed release version}
 out=${2:-dist}
 mkdir -p "$out"
+revision=$(git rev-parse HEAD)
+[[ $revision =~ ^[a-f0-9]{40}$ ]]
 for target in linux-amd64 linux-arm64 darwin-arm64; do
-  CGO_ENABLED=0 GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$out/secretcompare-$target" ./cmd/secretcompare
+  CGO_ENABLED=0 GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -buildvcs=false -ldflags="-s -w -X github.com/anthonyturco/secretcompare/internal/console.revision=$revision" -o "$out/secretcompare-$target" ./cmd/secretcompare
 done
 host="$out/secretcompare-$(go env GOOS)-$(go env GOARCH)"
 actual=$("$host" --version)

@@ -67,6 +67,8 @@ Protect both files because they identify cloud resources.
 Use an authenticated AWS profile or run the CLI for interactive MFA and import
 its full JSON report. The console accepts no MFA commands.
 
+Select **About** beside **Help guide** to check the running version and build commit, open the GitHub repository and wiki, or read the project and IBM licence notices offline. The build identifies the running console even when you import a report from an older version. Include the build details when reporting a problem. Keep console URLs, reports and real inventory private.
+
 In **Overview**, select a reuse group to see its **Blast radius** across
 accounts, subscriptions and vaults. **Account matrix** counts matches per
 group and shows the accounts and subscriptions affected on the current page.
@@ -162,7 +164,7 @@ supports Linux AMD64 and ARM64. Pin a version for repeatable runs. The
 `latest` tag follows the newest stable release.
 
 ```sh
-image=ghcr.io/anthonyturco/secretcompare:0.3.1
+image=ghcr.io/anthonyturco/secretcompare:0.3.2
 docker pull "$image"
 docker run --rm --network none "$image" --version
 ```

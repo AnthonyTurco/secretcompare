@@ -896,3 +896,28 @@ window.addEventListener("beforeprint", () => {
 window.addEventListener("afterprint", () => {
   if (tab === "plan") renderPlan();
 });
+
+$("aboutButton").onclick = async () => {
+  const info = $("buildInfo");
+  info.textContent = "Loading build details…";
+  $("aboutDialog").showModal();
+  try {
+    const response = await fetch("/api/about", {
+      method: "POST",
+      headers: { "X-Session": key },
+    });
+    if (!response.ok) throw Error();
+    const { version, commit, modified } = await response.json();
+    info.textContent =
+      "Version " +
+      version +
+      " · " +
+      (commit ? "Commit " + commit.slice(0, 12) : "Commit unavailable") +
+      (modified ? " · Modified build" : "");
+    info.title = commit;
+  } catch {
+    info.textContent =
+      "Build details unavailable. Open the original console link to retry.";
+  }
+};
+$("closeAbout").onclick = () => $("aboutDialog").close();
